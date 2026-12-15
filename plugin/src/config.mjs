@@ -31,6 +31,45 @@ export function expandHome(p) {
   return path.resolve(raw);
 }
 
+export function existingWorkspace(value) {
+  const raw = typeof value === 'string' ? value.trim() : '';
+  if (!path.isAbsolute(raw) && raw !== '~' && !raw.startsWith('~/') && !raw.startsWith('~\\')) {
+    throw new Error('请输入已有文件夹的绝对路径');
+  }
+  const dir = expandHome(raw);
+  if (!fs.statSync(dir, { throwIfNoEntry: false })?.isDirectory()) throw new Error('请选择已有文件夹');
+  fs.accessSync(dir, fs.constants.R_OK | fs.constants.X_OK);
+  return fs.realpathSync(dir);
+}
+
+export function projectFolders() {
+  const projects = path.join(os.homedir(), '.gemini', 'config', 'projects');
+  const result = new Map();
+  let files;
+  try { files = fs.readdirSync(projects); } catch { return []; }
+  for (const file of files) {
+    if (!file.endsWith('.json')) continue;
+    let resources;
+    try {
+      resources = JSON.parse(fs.readFileSync(path.join(projects, file), 'utf8'))?.projectResources?.resources;
+    } catch { continue; }
+    if (!Array.isArray(resources)) continue;
+    for (const item of resources) {
+      for (const uri of [item?.folderUri, item?.gitFolder?.folderUri]) {
+        if (typeof uri !== 'string') continue;
+        try {
+          const dir = existingWorkspace(uri.startsWith('file:') ? fileURLToPath(uri) : uri);
+          const markers = [];
+          if (fs.statSync(path.join(dir, 'AGENTS.md'), { throwIfNoEntry: false })?.isFile()) markers.push('AGENTS.md');
+          if (fs.statSync(path.join(dir, '06_Agents'), { throwIfNoEntry: false })?.isDirectory()) markers.push('06_Agents/');
+          result.set(dir, { dir, markers });
+        } catch { /* Skip removed, inaccessible and non-local resources independently. */ }
+      }
+    }
+  }
+  return [...result.values()].sort((a, b) => b.markers.length - a.markers.length || a.dir.localeCompare(b.dir));
+}
+
 export function loadCatalog() {
   const raw = fs.readFileSync(CATALOG_PATH, 'utf8');
   return JSON.parse(raw);

@@ -825,7 +825,7 @@
       const el = shell.querySelector('.rm-toast');
       if (el) {
         el.textContent = state.toastText;
-        el.title = state.toastText ? '点击复制提示文字' : '';
+        el.dataset.tip = state.toastText ? '点击复制提示文字' : '';
         el.hidden = !state.toastText;
       }
       if (state.toastText) {
@@ -1627,7 +1627,7 @@
       }
       if (state.channelAtIndex >= cands.length) state.channelAtIndex = 0;
       if (state.channelAtIndex < 0) state.channelAtIndex = cands.length - 1;
-      pop.innerHTML = cands.map((m, idx) => `
+      window.HarnessUI.renderInto(pop, cands.map((m, idx) => `
         <button type="button" class="rm-at-item ${idx === state.channelAtIndex ? 'active' : ''}" data-at-pick="${esc(m.name)}">
           ${m.isAll
             ? '<span class="rm-avatar tone-sky" style="width:28px;height:28px;font-size:12px;">@</span>'
@@ -1637,7 +1637,7 @@
             <span class="rm-at-item-sum">${esc(m.summary || '')}</span>
           </span>
         </button>
-      `).join('');
+      `).join(''));
       pop.hidden = false;
       const act = pop.querySelector('.rm-at-item.active');
       if (act && act.scrollIntoView) act.scrollIntoView({ block: 'nearest' });
@@ -1688,7 +1688,7 @@
       const menu = shell.querySelector('[data-ctx-menu]');
       if (!menu) return;
       const matchedRole = (state.roles || []).find((r) => r.name === member.name || r.id === member.id);
-      menu.innerHTML = `
+      window.HarnessUI.renderInto(menu, `
         <button type="button" class="rm-menu-item" data-ctx-mention="${esc(member.name)}">
           <span>@ ${esc(member.name)}</span>
         </button>
@@ -1697,7 +1697,7 @@
             <span>查看角色档案</span>
           </button>
         ` : ''}
-      `;
+      `);
       menu.hidden = false;
       const vw = window.innerWidth || 1280;
       const vh = window.innerHeight || 800;
@@ -1718,7 +1718,7 @@
           </div>
           <div class="rm-ch-members-list" data-scroll-key="ch-members">
             ${members.map((m) => `
-              <div class="rm-ch-member" data-ch-member-name="${esc(m.name)}" data-ch-member-id="${esc(m.id || '')}" title="${esc(m.name)}${m.summary ? `：${m.summary}` : ''}（右键可 @ TA）">
+              <div class="rm-ch-member" data-ch-member-name="${esc(m.name)}" data-ch-member-id="${esc(m.id || '')}" data-tip="${esc(m.name)}${m.summary ? `：${esc(m.summary)}` : ''}（右键可 @ TA）">
                 <span class="rm-ch-m-av">
                   ${renderAvatar(m, 30)}
                   <span class="rm-ch-m-dot ${m.online ? 'on' : ''}"></span>
@@ -1777,7 +1777,7 @@
                   <button type="button" class="h-btn h-btn--ghost h-btn--sm" data-action="channel_clear_cancel">取消</button>
                 </span>
               ` : `
-                <button type="button" class="h-btn h-btn--ghost h-btn--sm" data-action="channel_clear_ask" title="清空历史记录">清空</button>
+                <button type="button" class="h-btn h-btn--ghost h-btn--sm" data-action="channel_clear_ask" data-tip="清空历史记录">清空</button>
               `}
             </div>
           </div>
@@ -1835,7 +1835,7 @@
                 const canHandoff = (m.type === 'user' || m.type === 'reply') && Boolean(m.id);
                 return `
                   <div class="rm-ch-row is-${esc(m.type || 'reply')}">
-                    <div class="rm-ch-av" ${m.sender_id !== 'user' ? `data-ch-member-name="${esc(m.sender)}" title="右键可 @ ${esc(m.sender)}"` : ''}>${renderMsgAvatar(m)}</div>
+                    <div class="rm-ch-av" ${m.sender_id !== 'user' ? `data-ch-member-name="${esc(m.sender)}" data-tip="右键可 @ ${esc(m.sender)}"` : ''}>${renderMsgAvatar(m)}</div>
                     <div class="rm-ch-main">
                       <div class="rm-ch-meta">
                         <span class="rm-ch-sender">${esc(m.sender)}</span>
@@ -1844,7 +1844,7 @@
                         ${syncedFromWindow ? '<span class="rm-ch-tag is-synced">主窗已同步</span>' : ''}
                         ${delegatedBy ? `<span class="rm-ch-tag is-del">受 @${esc(delegatedBy)} 调度协助</span>` : ''}
                         <span class="rm-ch-time">${esc((m.created_at || '').slice(5, 16))}</span>
-                        ${canHandoff && execSt !== 'failed' ? `<button type="button" class="rm-ch-handoff-mini" data-ch-handoff="${esc(m.id)}" title="带完整群聊上下文转到主对话窗口执行，完成后自动回传群聊">转主窗口</button>` : ''}
+                        ${canHandoff && execSt !== 'failed' ? `<button type="button" class="rm-ch-handoff-mini" data-ch-handoff="${esc(m.id)}" data-tip="带完整群聊上下文转到主对话窗口执行，完成后自动回传群聊">转主窗口</button>` : ''}
                       </div>
                       <div class="rm-ch-md rm-md">${renderBodyHtml(m)}</div>
                       ${canHandoff && execSt === 'failed' ? `
@@ -1872,13 +1872,13 @@
             <div class="rm-ch-bar">
               <div class="rm-ch-bar-l">
                 <div class="rm-ch-mode-seg" role="radiogroup" aria-label="群聊运行模式">
-                  <button type="button" class="rm-ch-mode-btn ${state.channelMode === 'chat' ? 'active' : ''}" data-ch-mode="chat" title="纯聊天讨论，只读取状态，绝不改动任何文件">聊天</button>
-                  <button type="button" class="rm-ch-mode-btn ${state.channelMode === 'execute' ? 'active' : ''}" data-ch-mode="execute" title="指令模式：直接派发后台代理到对应仓库执行代码改动与验货"><span class="rm-ch-mode-dot"></span>允许执行指令</button>
-                  <button type="button" class="rm-ch-mode-btn ${state.channelMode === 'auto' ? 'active' : ''}" data-ch-mode="auto" title="充分授权：由角色自行判断是否需要自动动手执行并回群汇报"><span class="rm-ch-mode-dot"></span>自动判断</button>
+                  <button type="button" class="rm-ch-mode-btn ${state.channelMode === 'chat' ? 'active' : ''}" data-ch-mode="chat" data-tip="纯聊天讨论，只读取状态，绝不改动任何文件">聊天</button>
+                  <button type="button" class="rm-ch-mode-btn ${state.channelMode === 'execute' ? 'active' : ''}" data-ch-mode="execute" data-tip="指令模式：直接派发后台代理到对应仓库执行代码改动与验货"><span class="rm-ch-mode-dot"></span>允许执行指令</button>
+                  <button type="button" class="rm-ch-mode-btn ${state.channelMode === 'auto' ? 'active' : ''}" data-ch-mode="auto" data-tip="充分授权：由角色自行判断是否需要自动动手执行并回群汇报"><span class="rm-ch-mode-dot"></span>自动判断</button>
                 </div>
               </div>
               <div class="rm-ch-bar-r">
-                <label class="rm-ch-opt" title="允许被点名角色拉其他成员一起参与">
+                <label class="rm-ch-opt" data-tip="允许被点名角色拉其他成员一起参与">
                   <input type="checkbox" data-action="channel_toggle_delegate" ${state.channelAutoDelegate ? 'checked' : ''} />
                   <span>自主调度</span>
                 </label>
@@ -2194,7 +2194,7 @@
             <div class="rm-idea-list">
               ${openList.length ? openList.map((it) => `
                 <div class="rm-idea-item">
-                  <button type="button" class="h-ibtn h-ibtn--sm" data-idea-toggle="${esc(it.id)}" data-next-status="done" title="标记已完成">○</button>
+                  <button type="button" class="h-ibtn h-ibtn--sm" data-idea-toggle="${esc(it.id)}" data-next-status="done" data-tip="标记已完成">○</button>
                   <div style="flex:1;min-width:0;">
                     <div class="rm-idea-text">${esc(it.content)}</div>
                     <div class="rm-idea-meta">
@@ -2202,7 +2202,7 @@
                       <span>${esc(it.created_at || '')}</span>
                     </div>
                   </div>
-                  <button type="button" class="h-btn h-btn--ghost h-btn--sm" data-idea-del="${esc(it.id)}" title="删除">✕</button>
+                  <button type="button" class="h-btn h-btn--ghost h-btn--sm" data-idea-del="${esc(it.id)}" data-tip="删除">✕</button>
                 </div>
               `).join('') : '<div class="rm-empty" style="padding:22px;">暂存夹还是空的，有零散想法随时记在这里。</div>'}
             </div>
@@ -2213,7 +2213,7 @@
                 <div class="rm-idea-list">
                   ${doneList.map((it) => `
                     <div class="rm-idea-item done">
-                      <button type="button" class="h-ibtn h-ibtn--sm" data-idea-toggle="${esc(it.id)}" data-next-status="open" title="恢复待处理">✓</button>
+                      <button type="button" class="h-ibtn h-ibtn--sm" data-idea-toggle="${esc(it.id)}" data-next-status="open" data-tip="恢复待处理">✓</button>
                       <div style="flex:1;min-width:0;">
                         <div class="rm-idea-text">${esc(it.content)}</div>
                         <div class="rm-idea-meta">
@@ -2221,7 +2221,7 @@
                           <span>${esc(it.created_at || '')}</span>
                         </div>
                       </div>
-                      <button type="button" class="h-btn h-btn--ghost h-btn--sm" data-idea-del="${esc(it.id)}" title="删除">✕</button>
+                      <button type="button" class="h-btn h-btn--ghost h-btn--sm" data-idea-del="${esc(it.id)}" data-tip="删除">✕</button>
                     </div>
                   `).join('')}
                 </div>
@@ -2361,7 +2361,7 @@
                             ${card.triggers?.length ? `<code>${esc(card.triggers[0])}</code>` : ''}
                           </div>
                         </div>
-                        <span class="rm-disc-score" title="角色化适配分">${card.score || 75}分</span>
+                        <span class="rm-disc-score" data-tip="角色化适配分">${card.score || 75}分</span>
                       </div>
                       <div class="rm-disc-summary">${esc(card.summary)}</div>
                       ${card.reason ? `<div class="rm-disc-evidence">${esc(card.reason)}</div>` : ''}
@@ -2377,7 +2377,7 @@
                           <div class="rm-disc-chips">
                             ${card.recommended_skills.map((sk) => {
                               const on = chosen.has(sk.name);
-                              return `<button type="button" class="rm-disc-chip ${on ? 'is-on' : ''}" data-disc-toggle-skill="${esc(card.id)}" data-skill-name="${esc(sk.name)}" title="${esc(sk.description || sk.name)}">${on ? '✓ ' : '+ '}${esc(sk.name)}${sk.session_count ? `<small>${sk.session_count}场</small>` : ''}</button>`;
+                              return `<button type="button" class="rm-disc-chip ${on ? 'is-on' : ''}" data-disc-toggle-skill="${esc(card.id)}" data-skill-name="${esc(sk.name)}" data-tip="${esc(sk.description || sk.name)}">${on ? '✓ ' : '+ '}${esc(sk.name)}${sk.session_count ? `<small>${sk.session_count}场</small>` : ''}</button>`;
                             }).join('')}
                           </div>
                         </div>
@@ -2428,7 +2428,7 @@
                       ${(cl.skills || []).length ? `
                         <div class="rm-disc-chips">
                           ${cl.skills.slice(0, 10).map((sk) => `
-                            <span class="rm-disc-chip is-readonly ${sk.is_core ? 'is-on' : ''}" title="${esc(sk.description || sk.name)}">${esc(sk.name)}${sk.session_count ? `<small>${sk.session_count}场</small>` : ''}</span>
+                            <span class="rm-disc-chip is-readonly ${sk.is_core ? 'is-on' : ''}" data-tip="${esc(sk.description || sk.name)}">${esc(sk.name)}${sk.session_count ? `<small>${sk.session_count}场</small>` : ''}</span>
                           `).join('')}
                           ${cl.skills.length > 10 ? `<span class="rm-hint">+${cl.skills.length - 10} 个同族技能</span>` : ''}
                         </div>
@@ -2463,7 +2463,7 @@
               <div class="rm-disc-section-title" style="margin-bottom:6px;">保留在全局共享层（跨场景公共工具）</div>
               ${shared.length ? `
                 <div class="rm-disc-chips">
-                  ${shared.slice(0, 14).map((s) => `<span class="rm-disc-chip is-readonly" title="${esc(s.reason || '')}">${esc(s.name)}${s.session_count ? `<small>${s.session_count}场</small>` : ''}</span>`).join('')}
+                  ${shared.slice(0, 14).map((s) => `<span class="rm-disc-chip is-readonly" data-tip="${esc(s.reason || '')}">${esc(s.name)}${s.session_count ? `<small>${s.session_count}场</small>` : ''}</span>`).join('')}
                 </div>
               ` : '<div class="rm-hint">暂未识别到高跨度公共技能。</div>'}
             </div>
@@ -2641,7 +2641,7 @@
                           ${r.recent_sessions.map((s) => `
                             <div class="rm-ins-sess">
                               <span class="rm-pill blue" style="flex:none;">${esc(SOURCE_LABELS[s.source] || s.source)}</span>
-                              <span class="rm-ins-sess-t" title="${esc(s.title)}">${esc(s.title)}</span>
+                              <span class="rm-ins-sess-t" data-tip="${esc(s.title)}">${esc(s.title)}</span>
                               <span class="rm-ins-sess-m">${esc(s.time)} · ${s.turns} 轮 · ${fmtTokens(s.tokens)}</span>
                             </div>
                           `).join('')}
@@ -2917,7 +2917,7 @@
             <div class="rm-proj-cand-wrap">
               <div class="rm-proj-cand-hd">
                 <span>${openCands.length ? `为你找到 ${openCands.length} 个适合配置项目经理的目录` : '当前工作区暂未扫描到待配置的项目目录'}</span>
-                ${pg.workspaceDir ? `<span title="${esc(pg.workspaceDir)}">工作区已扫描</span>` : ''}
+                ${pg.workspaceDir ? `<span data-tip="${esc(pg.workspaceDir)}">工作区已扫描</span>` : ''}
               </div>
               ${openCands.length ? `
                 <div class="rm-proj-cand-list">
@@ -3033,7 +3033,7 @@
                   <button type="button" class="h-btn h-btn--soft h-btn--sm" data-action="iterate_role" data-tip="带全部背景开启新对话，描述角色并优化迭代">优化迭代</button>
                   ${!managed ? `<button type="button" class="h-btn ${state.showWishInput ? 'h-btn--ink' : 'h-btn--soft'} h-btn--sm" data-action="toggle_wish">记录反馈</button>
                   <div class="rm-menu-wrap">
-                    <button type="button" class="h-ibtn h-ibtn--sm" data-toggle-menu="detail" title="更多操作" aria-label="更多操作"><i class="h-i" data-i="more" data-s="16"></i></button>
+                    <button type="button" class="h-ibtn h-ibtn--sm" data-toggle-menu="detail" data-tip="更多操作" aria-label="更多操作"><i class="h-i" data-i="more" data-s="16"></i></button>
                     ${state.openMenu === 'detail' ? `
                       <div class="h-menu h-glass h-glass--pop rm-menu">
                         <button type="button" class="rm-menu-item" data-action="send_role_to_session"><span>带背景填入当前对话</span><span class="rm-menu-sub">直接讨论</span></button>
@@ -3059,7 +3059,7 @@
               <div class="rm-hero-sum">${esc(r.summary || '暂无职责描述')}</div>
               <div class="rm-hero-meta-line rm-role-source">
                 <span>存放方式　${esc(STORAGE[r.storage_type || r.kind] || r.kind_label)}</span>
-                <span title="${esc(r.path)}">来源　${esc(r.plugin_display_name || r.root_label)}${r.plugin_id ? ` · ${esc(r.plugin_id)}` : ''}</span>
+                <span data-tip="${esc(r.path)}">来源　${esc(r.plugin_display_name || r.root_label)}${r.plugin_id ? ` · ${esc(r.plugin_id)}` : ''}</span>
                 ${tier === 'plugin' ? `<span class="h-badge">${pluginStatus(r)}</span>` : ''}
                 ${tier === 'partner' ? `<span class="h-badge">${r.health === 'ok' ? '正常' : '待检查'} · 只读</span>
                   <span>长期记忆　${r.components?.memory ? `${r.memory_kb} / 15 KB` : '尚未建立'}</span>` : ''}
@@ -3265,7 +3265,7 @@
             <div class="rm-doc-bar">
               <div class="rm-doc-bar-l">
                 <span class="rm-doc-name">${esc(activeChinese || '未选择文档')}</span>
-                <span class="rm-doc-path" title="${esc(filePath)}">${esc(state.activeFile === '@override' ? filePath.split(/[\\/]/).slice(-2).join('/') : state.activeFile)}</span>
+                <span class="rm-doc-path" data-tip="${esc(filePath)}">${esc(state.activeFile === '@override' ? filePath.split(/[\\/]/).slice(-2).join('/') : state.activeFile)}</span>
                 ${!editable && state.activeFile !== 'PERSONA.md' ? '<span class="h-badge">只读</span>' : ''}
                 ${state.activeFile.toUpperCase().endsWith('MEMORY.MD') ? `
                   <span class="rm-membar">
@@ -3344,7 +3344,7 @@
         return;
       }
       const prevTop = listEl.scrollTop;
-      listEl.innerHTML = renderRoleListHtml(filteredList());
+      window.HarnessUI.renderInto(listEl, renderRoleListHtml(filteredList()));
       listEl.scrollTop = prevTop;
     }
 
@@ -3358,7 +3358,7 @@
 
       const list = filteredList();
 
-      shell.innerHTML = `
+      window.HarnessUI.renderInto(shell, `
         <header class="h-panel__bar rm-hd" data-drag-handle="1">
           <div class="h-panel__id rm-hd-l">
             <span class="h-mark"><i class="h-i" data-i="users" data-s="16"></i></span>
@@ -3374,15 +3374,15 @@
           </div>
           <div class="h-panel__mid rm-hd-mid">
             <div class="h-seg" role="tablist">
-              <button type="button" class="${state.view === 'channel' ? 'is-on' : ''}" data-action="view_channel" title="插件与搭档群聊">群聊</button>
+              <button type="button" class="${state.view === 'channel' ? 'is-on' : ''}" data-action="view_channel" data-tip="插件与搭档群聊">群聊</button>
               <button type="button" class="${state.view === 'detail' ? 'is-on' : ''}" data-action="view_detail">角色档案</button>
               <button type="button" class="${state.view === 'insights' ? 'is-on' : ''}" data-action="toggle_insights">角色洞察</button>
             </div>
           </div>
           <div class="h-panel__acts rm-hd-r">
-            ${window.__personalityWorkshop?.open ? '<button type="button" class="h-btn h-btn--soft h-btn--sm" data-action="open_personality_workshop" title="打开人格工坊"><i class="h-i" data-i="spark" data-s="14"></i>人格工坊</button>' : ''}
+            ${window.__personalityWorkshop?.open ? '<button type="button" class="h-btn h-btn--soft h-btn--sm" data-action="open_personality_workshop" data-tip="打开人格工坊"><i class="h-i" data-i="spark" data-s="14"></i>人格工坊</button>' : ''}
             <div class="rm-menu-wrap">
-              <button type="button" class="h-ibtn" data-toggle-menu="skin" title="外观主题" aria-label="外观主题" aria-expanded="${state.openMenu === 'skin' ? 'true' : 'false'}"><i class="h-i" data-i="palette" data-s="18"></i></button>
+              <button type="button" class="h-ibtn" data-toggle-menu="skin" data-tip="外观主题" aria-label="外观主题" aria-expanded="${state.openMenu === 'skin' ? 'true' : 'false'}"><i class="h-i" data-i="palette" data-s="18"></i></button>
               ${state.openMenu === 'skin' ? `
                 <div class="h-menu h-glass h-glass--pop rm-menu" style="min-width:252px;padding:10px 12px;">
                   ${window.HarnessThemeBus && typeof window.HarnessThemeBus.renderModuleSkinPicker === 'function'
@@ -3396,7 +3396,7 @@
               ` : ''}
             </div>
             <div class="rm-menu-wrap">
-              <button type="button" class="h-ibtn" data-toggle-menu="global" title="菜单与设置" aria-label="菜单与设置" aria-expanded="${state.openMenu === 'global' ? 'true' : 'false'}"><i class="h-i" data-i="gear" data-s="18"></i></button>
+              <button type="button" class="h-ibtn" data-toggle-menu="global" data-tip="菜单与设置" aria-label="菜单与设置" aria-expanded="${state.openMenu === 'global' ? 'true' : 'false'}"><i class="h-i" data-i="gear" data-s="18"></i></button>
               ${state.openMenu === 'global' ? `
                 <div class="h-menu h-glass h-glass--pop rm-menu">
                   <div class="h-menu__cap">创建角色</div>
@@ -3414,7 +3414,7 @@
             </div>
             ${window.__praiseMe?.renderButtonHtml?.('role-manager', { className: 'h-ibtn', extraAttr: 'data-action="open_praise_me"' }) || ''}
             ${window.__mindPack?.renderButtonHtml?.({ className: 'h-ibtn', extraAttr: 'data-action="open_mind_pack"' }) || ''}
-            ${!standalone ? '<button type="button" class="h-ibtn h-ibtn--ghost" data-action="close" title="关闭" aria-label="关闭"><i class="h-i" data-i="x" data-s="18"></i></button>' : ''}
+            ${!standalone ? '<button type="button" class="h-ibtn h-ibtn--ghost" data-action="close" data-tip="关闭" aria-label="关闭"><i class="h-i" data-i="x" data-s="18"></i></button>' : ''}
           </div>
         </header>
 
@@ -3430,9 +3430,9 @@
               <label class="h-search"><i class="h-i" data-i="search" data-s="16"></i><input class="h-input" data-search="1" aria-label="搜角色名或职责" placeholder="${scope ? `搜索${scope}角色…` : '搜角色名或职责…'}" value="${esc(state.query)}" /></label>
               <div class="h-chips rm-filters" role="group" aria-label="角色分类">
                 ${Object.entries(TIERS).map(([k, label]) => `
-                  <button type="button" class="h-chip ${state.filter === k ? 'is-on' : ''}" data-filter="${k}" aria-pressed="${state.filter === k}" title="${label} (${state.counts[k] || 0})">${label}</button>
+                  <button type="button" class="h-chip ${state.filter === k ? 'is-on' : ''}" data-filter="${k}" aria-pressed="${state.filter === k}" data-tip="${label} (${state.counts[k] || 0})">${label}</button>
                 `).join('')}
-                <button type="button" class="h-chip ${scope ? 'is-on' : ''}" data-toggle-menu="filters" aria-expanded="${expanded}" aria-label="${moreLabel}" title="${moreLabel}">⋯</button>
+                <button type="button" class="h-chip ${scope ? 'is-on' : ''}" data-toggle-menu="filters" aria-expanded="${expanded}" aria-label="${moreLabel}" data-tip="${moreLabel}">⋯</button>
                 ${expanded ? `
                   <div class="h-menu h-glass h-glass--pop rm-menu rm-filter-menu" role="group" aria-label="更多分类">
                     ${Object.entries(moreFilters).map(([k, label]) => `
@@ -3479,7 +3479,7 @@
         <div class="rm-ctx-menu" data-ctx-menu="1" hidden></div>
         <div class="rm-toast" ${state.toastText ? '' : 'hidden'}>${esc(state.toastText)}</div>
         ${!standalone ? '<div class="rm-rz rm-rz-e" data-rz="e"></div><div class="rm-rz rm-rz-s" data-rz="s"></div><span class="h-panel__grip rm-rz rm-rz-se" data-rz="se" aria-hidden="true"></span>' : ''}
-      `;
+      `);
 
       syncPaletteAttr();
       if (window.HarnessUI?.mountHelpers) {

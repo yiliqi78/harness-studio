@@ -263,7 +263,7 @@
         wrap.className = 'mp-toast-wrap';
         root.appendChild(wrap);
       }
-      wrap.innerHTML = '';
+      wrap.replaceChildren();
       const toast = document.createElement('div');
       toast.className = 'h-toast';
       const txt = document.createElement('span');
@@ -325,7 +325,7 @@
     function renderTagDropItemsHtml(curTag, pickAction) {
       const customs = customTags();
       const renderBtn = (tg, title = '') => `
-        <button type="button" class="mp-tag-pick-btn mp-tone-pill" style="${getTagToneStyle(tg)}" data-action="${pickAction}" data-tag="${esc(tg)}"${title ? ` title="${esc(title)}"` : ''}>${esc(tg)}</button>
+        <button type="button" class="mp-tag-pick-btn mp-tone-pill" style="${getTagToneStyle(tg)}" data-action="${pickAction}" data-tag="${esc(tg)}"${title ? ` data-tip="${esc(title)}"` : ''}>${esc(tg)}</button>
       `;
       return `
         <div class="mp-tag-group">
@@ -478,7 +478,7 @@
         if (isOpen) {
           const curVal = kind === 'main' ? state.draftTag : (kind === 'edit' ? state.editTag : state.pinDraftTag);
           const pickAct = kind === 'main' ? 'tag-pick' : (kind === 'edit' ? 'edit-tag-pick' : 'pin-tag-pick');
-          drop.innerHTML = renderTagDropItemsHtml(curVal, pickAct);
+          window.HarnessUI.renderInto(drop, renderTagDropItemsHtml(curVal, pickAct));
           drop.removeAttribute('hidden');
         } else {
           drop.setAttribute('hidden', '');
@@ -653,7 +653,7 @@
       if (state.pinWidget.collapsed) {
         return `
           <aside class="h-glass mp-pin-orb" data-pin-widget data-pin-drag data-palette="${state.palette}">
-            <button type="button" class="mp-pin-orb-btn" data-action="pin-collapse" title="点击展开思维行囊（按住可拖动）" aria-label="展开思维行囊">
+            <button type="button" class="mp-pin-orb-btn" data-action="pin-collapse" data-tip="点击展开思维行囊（按住可拖动）" aria-label="展开思维行囊">
               <i class="h-i" data-i="pack" data-s="22"></i>
               ${activeNotes.length > 0 ? `<span class="h-n">${activeNotes.length}</span>` : ''}
             </button>
@@ -664,13 +664,13 @@
         <aside class="h-root h-glass h-glass--shell h-panel mp-pin-card" data-pin-widget data-palette="${state.palette}">
           <header class="h-panel__bar mp-dragbar" data-pin-drag>
             <div class="h-panel__id">
-              <button type="button" class="h-mark h-mark--plain mp-mark-btn" data-action="pin-collapse" title="点击收起为圆形小背包" aria-label="收起为圆形小背包"><i class="h-i" data-i="pack" data-s="16"></i></button>
+              <button type="button" class="h-mark h-mark--plain mp-mark-btn" data-action="pin-collapse" data-tip="点击收起为圆形小背包" aria-label="收起为圆形小背包"><i class="h-i" data-i="pack" data-s="16"></i></button>
               <span class="h-panel__title">思维行囊</span>
               <span class="h-count">${activeNotes.length}</span>
             </div>
             <div class="h-panel__acts mp-head-acts">
-              <button type="button" class="h-btn h-btn--ghost h-btn--sm" data-action="pin-open-main" title="打开完整行囊">完整</button>
-              <button type="button" class="h-ibtn h-ibtn--sm" data-action="toggle-pin" title="取消悬浮钉住" aria-label="取消悬浮钉住"><i class="h-i" data-i="x" data-s="14"></i></button>
+              <button type="button" class="h-btn h-btn--ghost h-btn--sm" data-action="pin-open-main" data-tip="打开完整行囊">完整</button>
+              <button type="button" class="h-ibtn h-ibtn--sm" data-action="toggle-pin" data-tip="取消悬浮钉住" aria-label="取消悬浮钉住"><i class="h-i" data-i="x" data-s="14"></i></button>
             </div>
           </header>
           <div class="mp-pin-body">
@@ -713,9 +713,9 @@
       applyPaletteToDom();
       const activeCount = state.notes.filter((n) => n.status === 'active').length;
 
-      root.innerHTML = `
+      window.HarnessUI.renderInto(root, `
         <div class="h-root h-glass h-glass--shell h-panel mp-shell" data-shell data-palette="${state.palette}" ${state.open ? '' : 'hidden'} role="dialog" aria-label="思维行囊">
-          <header class="h-panel__bar mp-dragbar" data-drag title="按住拖动，双击复位">
+          <header class="h-panel__bar mp-dragbar" data-drag data-tip="按住拖动，双击复位">
             <div class="h-panel__id">
               <span class="h-mark h-mark--plain"><i class="h-i" data-i="pack" data-s="16"></i></span>
               <span class="h-panel__title">思维行囊</span>
@@ -723,12 +723,12 @@
             </div>
             <div class="h-panel__acts mp-head-acts">
               <button type="button" class="h-btn h-btn--soft h-btn--sm" data-action="digest" ${state.digestSubmitting ? 'disabled' : ''}>${state.digestSubmitting ? '整理中…' : '今日整理'}</button>
-              <button type="button" class="h-ibtn h-ibtn--sm${state.pinWidget.pinned ? ' mp-pin-active' : ''}" aria-pressed="${state.pinWidget.pinned ? 'true' : 'false'}" data-action="toggle-pin" title="${state.pinWidget.pinned ? '已悬浮钉住，点击取消' : '悬浮为圆形小背包'}" aria-label="悬浮钉住"><i class="h-i" data-i="pin" data-s="14"></i></button>
+              <button type="button" class="h-ibtn h-ibtn--sm${state.pinWidget.pinned ? ' mp-pin-active' : ''}" aria-pressed="${state.pinWidget.pinned ? 'true' : 'false'}" data-action="toggle-pin" data-tip="${state.pinWidget.pinned ? '已悬浮钉住，点击取消' : '悬浮为圆形小背包'}" aria-label="悬浮钉住"><i class="h-i" data-i="pin" data-s="14"></i></button>
               <div class="mp-pop-wrap">
-                <button type="button" class="h-ibtn h-ibtn--sm" data-action="palette-toggle" title="外观主题" aria-label="外观主题" aria-expanded="${state.paletteMenuOpen ? 'true' : 'false'}"><i class="h-i" data-i="palette" data-s="14"></i></button>
+                <button type="button" class="h-ibtn h-ibtn--sm" data-action="palette-toggle" data-tip="外观主题" aria-label="外观主题" aria-expanded="${state.paletteMenuOpen ? 'true' : 'false'}"><i class="h-i" data-i="palette" data-s="14"></i></button>
                 ${renderPaletteMenuHtml()}
               </div>
-              <button type="button" class="h-ibtn h-ibtn--sm" data-action="close" title="关闭 (Esc)" aria-label="关闭"><i class="h-i" data-i="x" data-s="14"></i></button>
+              <button type="button" class="h-ibtn h-ibtn--sm" data-action="close" data-tip="关闭 (Esc)" aria-label="关闭"><i class="h-i" data-i="x" data-s="14"></i></button>
             </div>
           </header>
 
@@ -774,7 +774,7 @@
           <div class="h-panel__grip" data-resize="se"></div>
         </div>
         ${renderPinWidget()}
-      `;
+      `);
 
       if (prevToast && prevToast.classList.contains('show')) {
         root.appendChild(prevToast);
@@ -792,7 +792,7 @@
       const sc = root.querySelector('.mp-scroll');
       if (!sc) return;
       const prev = sc.scrollTop;
-      sc.innerHTML = renderCardsHtml();
+      window.HarnessUI.renderInto(sc, renderCardsHtml());
       mountDesignHelpers(sc);
       sc.scrollTop = prev;
     }

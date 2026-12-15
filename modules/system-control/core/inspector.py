@@ -8,7 +8,8 @@ import time
 from pathlib import Path
 from typing import Any
 
-from paths import AGENTS_DIR, BACKUP_DIR, HOME, WORKSPACE
+import paths
+from paths import HOME
 
 _SHARED_DIR = Path(__file__).resolve().parents[3] / "shared"
 if str(_SHARED_DIR) not in sys.path:
@@ -16,7 +17,6 @@ if str(_SHARED_DIR) not in sys.path:
 import workflow_discovery
 
 ALLOWED_PREVIEW_ROOTS = [
-    WORKSPACE,
     HOME / ".gemini" / "config",
     HOME / ".agents",
     HOME / ".claude",
@@ -53,24 +53,24 @@ def scan_modules() -> dict[str, Any]:
     # 1. 入口与规则层
     entry_items = [
         _file_entry("GEMINI.md（全局规则）", HOME / ".gemini" / "config" / "GEMINI.md", 15.0, ["AGY"], "所有工作区生效的全局规则与表达约束"),
-        _file_entry("AGENTS.md（工作间入口）", WORKSPACE / "AGENTS.md", 15.0, ["AGY", "Codex"], "当前工作区主入口协议与启动约定"),
-        _file_entry("CLAUDE.md（Claude 入口）", WORKSPACE / "CLAUDE.md", 15.0, ["Claude"], "Claude Code 工作区入口指引"),
-        _file_entry("工作间运行细则.md", WORKSPACE / "06_Agents" / "_机制" / "工作间运行细则.md", 30.0, ["AGY", "Claude", "Codex"], "按需下沉的细节操作规范"),
+        _file_entry("AGENTS.md（工作间入口）", paths.workspace() / "AGENTS.md", 15.0, ["AGY", "Codex"], "当前工作区主入口协议与启动约定"),
+        _file_entry("CLAUDE.md（Claude 入口）", paths.workspace() / "CLAUDE.md", 15.0, ["Claude"], "Claude Code 工作区入口指引"),
+        _file_entry("工作间运行细则.md", paths.workspace() / "06_Agents" / "_机制" / "工作间运行细则.md", 30.0, ["AGY", "Claude", "Codex"], "按需下沉的细节操作规范"),
     ]
 
     # 2. 人格与记忆层
-    soul_dir = WORKSPACE / "09_主助手"
+    soul_dir = paths.workspace() / "09_主助手"
     memory_items = [
         _file_entry("SOUL.md", soul_dir / "SOUL.md", 15.0, ["全端"], "主助手人格设定与对话原则"),
         _file_entry("MEMORY.md", soul_dir / "MEMORY.md", 50.0, ["全端"], "长期记忆库与激活日期记录"),
         _file_entry("RELATIONS.md", soul_dir / "RELATIONS.md", 20.0, ["全端"], "人物关系、称呼与语音纠偏档案"),
-        _file_entry("_本周.md", WORKSPACE / "00_专注区" / "_本周.md", 15.0, ["全端"], "本周主线推进与节奏锚点"),
+        _file_entry("_本周.md", paths.workspace() / "00_专注区" / "_本周.md", 15.0, ["全端"], "本周主线推进与节奏锚点"),
     ]
 
     # 3. 角色层
     roles: list[dict[str, Any]] = []
-    if AGENTS_DIR.exists():
-        for d in sorted(AGENTS_DIR.iterdir()):
+    if paths.agents_dir().exists():
+        for d in sorted(paths.agents_dir().iterdir()):
             if not d.is_dir() or d.name.startswith("_") or d.name.startswith("."):
                 continue
             mem = d / "MEMORY.md"
@@ -89,7 +89,7 @@ def scan_modules() -> dict[str, Any]:
             })
 
     # 4. 技能层（与 skills_mgr、role-manager 共用 shared/workflow_discovery.py）
-    sk_inv = workflow_discovery.scan_installed_skills(workspace=WORKSPACE, include_plugins=True)
+    sk_inv = workflow_discovery.scan_installed_skills(workspace=paths.workspace(), include_plugins=True)
     skills: list[dict[str, Any]] = []
     for sk in sk_inv.get("skills") or []:
         is_dup = sk.get("deploy_status") == "duplicated"
@@ -107,7 +107,7 @@ def scan_modules() -> dict[str, Any]:
     # 5. 钩子层
     hook_items = [
         _file_entry("Antigravity hooks.json", HOME / ".gemini" / "config" / "hooks.json", 0, ["AGY"], "Antigravity 全局 Hook 注册表"),
-        _file_entry("Claude settings.json", WORKSPACE / ".claude" / "settings.json", 0, ["Claude"], "Claude Code 钩子与权限配置"),
+        _file_entry("Claude settings.json", paths.workspace() / ".claude" / "settings.json", 0, ["Claude"], "Claude Code 钩子与权限配置"),
         _file_entry("Codex hooks.json", HOME / ".codex" / "hooks.json", 0, ["Codex"], "Codex 钩子配置"),
     ]
 
@@ -163,7 +163,7 @@ def scan_modules() -> dict[str, Any]:
 
 
 def _is_allowed_file(p: Path) -> bool:
-    return any(str(p).startswith(str(r.resolve())) for r in ALLOWED_PREVIEW_ROOTS if r.exists())
+    return any(p.is_relative_to(r.resolve()) for r in [paths.workspace(), *ALLOWED_PREVIEW_ROOTS] if r.exists())
 
 
 def preview_file(path_str: str) -> dict[str, Any]:
@@ -205,7 +205,7 @@ def save_file(path_str: str, content: str) -> dict[str, Any]:
     old_raw = p.read_text(encoding="utf-8", errors="ignore")
     today = datetime.datetime.now().strftime("%Y-%m-%d")
     stamp = datetime.datetime.now().strftime("%H%M%S")
-    bdir = BACKUP_DIR / today
+    bdir = paths.backup_dir() / today
     bdir.mkdir(parents=True, exist_ok=True)
     backup_path = bdir / f"{p.stem}.{stamp}{p.suffix}"
     backup_path.write_text(old_raw, encoding="utf-8")

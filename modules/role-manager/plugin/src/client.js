@@ -262,7 +262,7 @@
     btn.className = 'rm-nav-item';
     btn.setAttribute('data-testid', NAV_TEST_ID);
     btn.setAttribute('aria-label', '角色管理');
-    btn.innerHTML = `${NAV_ICON}<span class="rm-nav-label">角色管理</span>`;
+    window.HarnessUI.renderInto(btn, `${NAV_ICON}<span class="rm-nav-label">角色管理</span>`);
     btn.addEventListener('click', (e) => {
       e.preventDefault();
       e.stopPropagation();

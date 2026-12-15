@@ -2,7 +2,7 @@
 // 1. Mounts left-sidebar "思维行囊" entry + Shadow DOM popover via CDP
 // 2. Bridges notes/carryovers to local ~/.session-hub HTTP API
 // 3. Connects directly to Antigravity ConversationService for List/Create/Update conversations
-import { execFile } from 'node:child_process';
+import { startQuietConversation } from '../../../../../shared/runtime/quiet-agy.mjs';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -352,28 +352,7 @@ async function createAntigravityConversation({ title, prompt }) {
 
   // Fallback to agy CLI if LS env is missing
   if (!convId) {
-    const agyBin = [path.join(os.homedir(), '.local/bin/agy'), '/usr/local/bin/agy', '/opt/homebrew/bin/agy'].find((p) => fs.existsSync(p));
-    if (agyBin) {
-      convId = await new Promise((resolve) => {
-        execFile(
-          agyBin,
-          ['--project', workspaceRoot(), '--output-format', 'json', '--print-timeout', '45s', '-p', String(prompt || '')],
-          { timeout: 50000, maxBuffer: 4 * 1024 * 1024 },
-          (_err, stdout) => {
-            const s = String(stdout || '');
-            const idx = s.indexOf('{');
-            if (idx >= 0) {
-              try {
-                const obj = JSON.parse(s.slice(idx));
-                resolve(String(obj.conversation_id || ''));
-                return;
-              } catch {}
-            }
-            resolve('');
-          },
-        );
-      });
-    }
+    convId = await startQuietConversation(prompt, workspaceRoot());
   }
 
   if (!convId) {

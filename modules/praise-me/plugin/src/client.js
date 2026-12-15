@@ -198,7 +198,7 @@
     const badgeHtml = opts.inlineBadge
       ? (unread > 0 ? `<span data-pm-badge="${pid}" style="font-size:10.5px;font-weight:700;">${unread}</span>` : `<span data-pm-badge="${pid}" hidden style="font-size:10.5px;font-weight:700;"></span>`)
       : `<span data-pm-badge="${pid}"${unread > 0 ? '' : ' hidden'} style="position:absolute;top:-4px;right:-4px;min-width:15px;height:15px;padding:0 3px;border-radius:999px;background:var(--acc,var(--ink,#1b1d22));color:var(--on-ink,#fff);font-size:9.5px;font-weight:700;line-height:15px;text-align:center;">${unread > 0 ? unread : ''}</span>`;
-    return `<button type="button" class="${cls}" data-praise-btn="${pid}" ${actionAttr} title="超级小熊" aria-label="超级小熊" style="${extraStyle}">${SESAME_ICON_SVG}${badgeHtml}</button>`;
+    return `<button type="button" class="${cls}" data-praise-btn="${pid}" ${actionAttr} data-tip="超级小熊" aria-label="超级小熊" style="${extraStyle}">${SESAME_ICON_SVG}${badgeHtml}</button>`;
   }
 
   function syncMountedBadges() {

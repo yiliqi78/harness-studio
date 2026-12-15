@@ -656,3 +656,7 @@
 /* 避开窗口顶部拖拽区，确保顶栏按钮与嵌套图标全区域响应 */
 :host, .hc-shell, .hc-topbar, .hc-shell button { -webkit-app-region: no-drag; }
 [data-act="open-praise-me"] *, [data-act="open-mind-pack"] * { pointer-events: none; }
+
+.hc-score { flex-wrap: wrap; }
+.hc-score > h3 { flex: none; white-space: nowrap; }
+.hc-workspace { overflow-wrap: anywhere; }

@@ -2,7 +2,7 @@
    核心语义：
    - 全局切换（setGlobal）：更新 global 并清空全部单模块 overrides，全端同步联动。
    - 单模块覆盖（setModuleOverride）：仅覆盖该模块；选回「跟随全局」则删除 overrides[moduleId]。
-   - 纯 DOM 自绘下拉组件渲染（绝不使用原生 <select>）。 */
+   - 纯 DOM 自绘下拉组件渲染（绝不使用原生选择框）。 */
 (function (root) {
   'use strict';
 
@@ -57,7 +57,7 @@
       const cardsHtml = styleCards.map((c) => {
         const hit = c.id === activeStyleId;
         const cls = ['h-sk__card', hit ? (overridden ? 'is-on' : 'is-follow') : ''].filter(Boolean).join(' ');
-        return `<button type="button" class="${cls}" data-hskin-pick="${c.id}" title="${c.label}" aria-pressed="${hit ? 'true' : 'false'}"><span class="h-sk__swatch" style="background:${c.bg}"><span class="h-sk__bar" style="background:${c.bar}"></span></span><span class="h-sk__name">${c.label}</span></button>`;
+        return `<button type="button" class="${cls}" data-hskin-pick="${c.id}" data-tip="${c.label}" aria-pressed="${hit ? 'true' : 'false'}"><span class="h-sk__swatch" style="background:${c.bg}"><span class="h-sk__bar" style="background:${c.bar}"></span></span><span class="h-sk__name">${c.label}</span></button>`;
       }).join('');
 
       let subHtml = '';
@@ -79,7 +79,7 @@
             { id: 'candy', label: '糖果', dot: '#7364ff' },
           ];
           const dotsHtml = `<div class="h-sk__dots">${mochiDots.map((v) => `
-            <button type="button" class="h-sk__vbtn${eff.variant === v.id ? ' is-on' : ''}" data-hskin-var="${v.id}" style="background:${v.dot}" title="麻薯 · ${v.label}" aria-label="${v.label}" aria-pressed="${eff.variant === v.id ? 'true' : 'false'}"></button>
+            <button type="button" class="h-sk__vbtn${eff.variant === v.id ? ' is-on' : ''}" data-hskin-var="${v.id}" style="background:${v.dot}" data-tip="麻薯 · ${v.label}" aria-label="${v.label}" aria-pressed="${eff.variant === v.id ? 'true' : 'false'}"></button>
           `).join('')}</div>`;
           subHtml = `<div class="h-sk__sub">${dotsHtml}${segHtml}</div>`;
         } else {
@@ -90,12 +90,12 @@
       const hasGlobalSettings = Boolean(!opts.hideGlobalLink && root.__harnessStudio && typeof root.__harnessStudio.open === 'function');
       const rightParts = [];
       if (overridden) {
-        rightParts.push('<button type="button" class="h-sk__reset" data-hskin-follow="1" title="恢复跟随全局主题">恢复全局</button>');
+        rightParts.push('<button type="button" class="h-sk__reset" data-hskin-follow="1" data-tip="恢复跟随全局主题">恢复全局</button>');
       } else {
-        rightParts.push(`<span class="h-sk__status" title="当前跟随全局：${esc(globalShort)}">跟随全局</span>`);
+        rightParts.push(`<span class="h-sk__status" data-tip="当前跟随全局：${esc(globalShort)}">跟随全局</span>`);
       }
       if (hasGlobalSettings) {
-        rightParts.push('<span class="h-sk__sep" aria-hidden="true">·</span><button type="button" class="h-sk__link" data-hskin-global="1" title="打开全局外观设置">设置 ↗</button>');
+        rightParts.push('<span class="h-sk__sep" aria-hidden="true">·</span><button type="button" class="h-sk__link" data-hskin-global="1" data-tip="打开全局外观设置">设置 ↗</button>');
       }
 
       return `<div class="h-sk" data-hskin-picker="${esc(moduleId)}"><div class="h-sk__hd"><span class="h-sk__title">外观</span><span class="h-sk__acts">${rightParts.join('')}</span></div><div class="h-sk__grid">${cardsHtml}</div>${subHtml}</div>`;

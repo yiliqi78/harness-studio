@@ -97,13 +97,16 @@ function buildInjectSource(bootPayload) {
   try {
     themeState = themeStore.readThemeState({ autoPersistMigration: false });
   } catch {}
+  const kit = fs.readFileSync(path.join(themeStore.DESIGN_DIR, 'ui-kit.js'), 'utf8');
+  const tips = fs.readFileSync(path.join(themeStore.RUNTIME_DIR, 'ui-kit.js'), 'utf8');
   const boot = {
+    tipCss: themeStore.readSharedUiBundle().cssParts.join('\n'),
     binding: BINDING_NAME,
     codeHash,
     themeState,
     ...bootPayload,
   };
-  return `window.__HARNESS_STUDIO_BOOT__ = ${JSON.stringify(boot)};\n${clientCode}`;
+  return `window.__HARNESS_STUDIO_BOOT__ = ${JSON.stringify(boot)};\n${kit}\n;${tips}\n;${clientCode}`;
 }
 
 class CdpSession {

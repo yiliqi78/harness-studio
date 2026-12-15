@@ -46,6 +46,7 @@
   let resizeBound = false;
 
   let modalOpen = false;
+  let pendingAutoOnboarding = Boolean(boot.autoOpenOnboarding);
   let embeddedOpen = false;
   let activeTab = 'modules'; // 'modules' | 'appearance' | 'workspace' | 'doctor'
   let activeSettingsCtx = null; // { dialog, sidebarCol, mountParent, insertBeforeEl, rightPane }
@@ -62,6 +63,10 @@
     feedbackSummary: '',
     feedbackExportPath: '',
     draftEnabled: {},
+    projects: [],
+    workspaceDraft: null,
+    quickSkin: null,
+    savedTheme: boot.themeState?.global,
     dirty: false,
     themeAdvOpen: false,
     busy: false,
@@ -306,6 +311,7 @@
     paneHost.style.cssText = 'position:fixed;display:none;z-index:2147483550;overflow:hidden;';
     document.body.appendChild(paneHost);
     paneShadow = paneHost.attachShadow({ mode: 'open' });
+    window.HarnessTips.bind(paneShadow);
   }
 
   function ensureModalHost() {
@@ -315,6 +321,7 @@
     modalHost.style.cssText = 'position:fixed;inset:0;z-index:2147483600;pointer-events:none;';
     document.body.appendChild(modalHost);
     modalShadow = modalHost.attachShadow({ mode: 'open' });
+    window.HarnessTips.bind(modalShadow);
   }
 
   function setEmbeddedOpen(open, tab) {
@@ -322,6 +329,7 @@
       activeTab = tab;
     }
     embeddedOpen = Boolean(open);
+    if (embeddedOpen) pendingAutoOnboarding = false;
     const btn = document.getElementById(MENU_BTN_ID);
     if (btn) btn.setAttribute('data-active', embeddedOpen ? 'true' : 'false');
     if (embeddedOpen) {
@@ -339,6 +347,7 @@
       activeTab = tab;
     }
     modalOpen = Boolean(open);
+    if (modalOpen) pendingAutoOnboarding = false;
     if (modalOpen) {
       ensureModalHost();
       refreshState();
@@ -382,13 +391,13 @@
 
     wrap = document.createElement('div');
     wrap.id = MENU_WRAP_ID;
-    wrap.innerHTML = `
+    window.HarnessUI.renderInto(wrap, `
       <div class="hs-menu-group">插件套件</div>
       <button type="button" id="${MENU_BTN_ID}" data-active="${embeddedOpen ? 'true' : 'false'}">
         ${HEX_ICON}
         <span class="hs-menu-label">Harness Studio</span>
       </button>
-    `;
+    `);
     const btn = wrap.querySelector(`#${MENU_BTN_ID}`);
     btn?.addEventListener('click', (e) => {
       e.preventDefault();
@@ -411,6 +420,8 @@
     state.busy = false;
     if (res && res.ok) {
       state.catalog = res.catalog;
+      state.projects = res.projects || [];
+      state.savedTheme = res.theme?.global;
       state.config = res.config;
       state.doctor = res.doctor;
       state.runtime = res.runtime || {};
@@ -430,6 +441,8 @@
     const res = await rpc('applyConfig', {
       enabledModules: state.draftEnabled,
       onboardingCompleted: true,
+      workspaceDir: state.workspaceDraft ?? undefined,
+      quickSkin: state.quickSkin,
     });
     state.busy = false;
     if (res && res.ok) {
@@ -437,6 +450,10 @@
       state.runtime = res.runtime || {};
       state.draftEnabled = { ...(res.config?.enabledModules || {}) };
       state.dirty = false;
+      state.workspaceDraft = null;
+      state.quickSkin = null;
+      state.savedTheme = res.theme?.global;
+      if (res.theme) window.HarnessThemeBus?.ingestState(res.theme, { force: true, reason: 'onboarding' });
       const shouldAutoClose = modalOpen;
       showToast(shouldAutoClose ? '已应用模块勾选，正在进入工作台' : '已应用模块勾选，后台热同步生效中');
       if (shouldAutoClose) {
@@ -481,6 +498,7 @@
     if (res && res.ok) {
       if (res.doctor) state.doctor = res.doctor;
       if (res.config) state.config = res.config;
+      state.workspaceDraft = null;
       showToast(initFiles ? `工作区已初始化（新建 ${res.createdCount ?? 0} 个文件）` : '配置已保存');
       await refreshState();
     } else {
@@ -580,6 +598,8 @@
     const conflicts = state.doctor?.conflicts || [];
     const conflictMap = new Map(conflicts.map((c) => [c.moduleId, c]));
 
+    const saved = window.__harnessTheme?.getSettings() || state.savedTheme;
+    const skin = state.quickSkin ?? (!saved?.enabled ? 'original' : saved.family === 'suite' ? saved.variant : null);
     const cards = modules.map((m) => {
       const checked = Boolean(state.draftEnabled[m.id]);
       const rt = state.runtime?.[m.id];
@@ -607,6 +627,12 @@
             </label>
           </div>
           <p class="mod-desc">${esc(m.tagline || m.description || '')}</p>
+          ${m.id === 'harness-theme' ? `
+            <div class="btn-row" aria-label="快捷皮肤">
+              ${Object.entries({ original: '保持原版', her: '素白', spring: '春带彩', night: '暗夜' }).map(([key, label]) =>
+                `<button class="seg-btn ${(checked ? skin : 'original') === key ? 'active' : ''}" aria-pressed="${(checked ? skin : 'original') === key}" data-skin="${key}">${label}</button>`).join('')}
+            </div>
+            <small class="muted">更多主题家族可在「外观与侧栏」细调。</small>` : ''}
           <div class="mod-foot">
             <span class="badge ${statusClass}"><span class="dot"></span>${esc(statusText)}</span>
             ${triggerText ? `<span class="wake-chip">${esc(triggerText)}</span>` : ''}
@@ -615,8 +641,18 @@
       `;
     }).join('');
 
-    const enabledCount = Object.values(state.draftEnabled).filter(Boolean).length;
     return `
+      <div class="setting-group workspace-pick">
+        <label class="field">
+          <b>个人主工作区</b>
+          <span class="muted">主工作区用于存放你的全局规则、记忆与角色库，日常对话临时切换项目文件夹不会改变主工作区。</span>
+          <input id="hs-main-workspace" value="${esc(state.workspaceDraft ?? state.config?.workspaceDir ?? '')}" placeholder="输入已有文件夹的绝对路径" />
+        </label>
+        ${state.projects.map(({ dir, markers }, index) => `
+          <button type="button" class="btn btn-ghost workspace-choice" data-project="${index}" aria-pressed="${dir === (state.workspaceDraft ?? state.config?.workspaceDir)}">
+            ${esc(dir)} ${markers.length ? `<small>${esc(markers.join(' · '))}</small>` : ''}
+          </button>`).join('')}
+      </div>
       <div class="sec-head">
         <div>
           <h3>模块卡片选装</h3>
@@ -628,6 +664,13 @@
         </div>
       </div>
       <div class="mod-grid">${cards}</div>
+    `;
+  }
+
+  function renderModuleFooter() {
+    const modules = state.catalog?.modules || [];
+    const enabledCount = Object.values(state.draftEnabled).filter(Boolean).length;
+    return `
       <div class="action-bar">
         <span class="muted">已选 <b>${enabledCount}</b> / ${modules.length} 个模块${state.dirty ? ' · 有未保存变更' : ''}</span>
         <button class="btn btn-primary" id="hs-apply-btn" ${state.busy ? 'disabled' : ''}>
@@ -810,7 +853,7 @@
                 </div>
                 <div class="btn-row">
                   ${presetAccents.map((hex) => `
-                    <button type="button" class="theme-sw ${curAcc === hex ? 'active' : ''}" data-theme-accent-preset="${hex}" style="background:${hex}" title="${hex}" aria-label="强调色 ${hex}"></button>
+                    <button type="button" class="theme-sw ${curAcc === hex ? 'active' : ''}" data-theme-accent-preset="${hex}" style="background:${hex}" data-tip="${hex}" aria-label="强调色 ${hex}"></button>
                   `).join('')}
                   <input type="color" id="hs-theme-accent-color" value="${esc(curAcc)}" style="width:24px;height:24px;padding:0;border:1px solid var(--line-2);border-radius:6px;background:transparent;cursor:pointer;" />
                   <input type="text" id="hs-theme-accent-hex" class="field-input" value="${esc(curAcc.toUpperCase())}" maxlength="7" style="width:76px;height:24px;padding:2px 6px;font-size:11.5px;border:1px solid var(--line-2);border-radius:6px;background:var(--input-bg);color:var(--ink);font-family:ui-monospace,SFMono-Regular,Menlo,monospace;" />
@@ -853,7 +896,7 @@
             <small>同步联动主界面、全部 6 个模块与独立网页端。</small>
           </div>
           <div class="btn-row">
-            ${overrideKeys.length > 0 ? `<button type="button" class="btn btn-ghost" id="hs-theme-clear-ov" title="当前单独覆写：${esc(overrideKeys.join('、'))}" style="padding:4px 9px;font-size:11.5px;">重置单模块覆写 (${overrideKeys.length})</button>` : ''}
+            ${overrideKeys.length > 0 ? `<button type="button" class="btn btn-ghost" id="hs-theme-clear-ov" data-tip="当前单独覆写：${esc(overrideKeys.join('、'))}" style="padding:4px 9px;font-size:11.5px;">重置单模块覆写 (${overrideKeys.length})</button>` : ''}
             <label class="switch">
               <input type="checkbox" id="hs-theme-enable" ${tCfg.enabled ? 'checked' : ''} />
               <span class="slider"></span>
@@ -945,10 +988,7 @@
             <small class="field-hint">用于 <code>daily-session-hub</code> 会话自动重命名，建议指定低成本快速模型。</small>
           </label>
         </div>
-        <div class="btn-row" style="margin-top:14px;">
-          <button class="btn btn-primary" id="hs-save-id-btn" ${state.busy ? 'disabled' : ''}>保存配置</button>
-          <button class="btn btn-ghost" id="hs-init-ws-btn" ${state.busy ? 'disabled' : ''}>初始化工作区骨架</button>
-        </div>
+
       </div>
 
       <div class="setting-group" style="margin-top:14px;">
@@ -1073,7 +1113,7 @@
       .sub-tab{border:0;background:transparent;color:var(--ink-3);padding:5px 12px;border-radius:6px;font-size:12px;font-weight:500;cursor:pointer;white-space:nowrap;transition:background-color .14s ease,color .14s ease;}
       .sub-tab:hover{color:var(--ink);}
       .sub-tab.active{background:var(--raise);color:var(--ink);font-weight:600;box-shadow:0 1px 2px rgba(0,0,0,.08);}
-      .pane-scroll{flex:1;overflow-y:auto;padding:18px 26px 28px;}
+      .pane-scroll{flex:1;min-height:0;overflow-y:auto;padding:18px 26px 28px;}
       .pane-inner{width:100%;max-width:740px;}
       .sec-head{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:14px;}
       .sec-head h3{margin:0;font-size:14px;font-weight:600;color:var(--ink);}
@@ -1104,7 +1144,10 @@
       .slider:before{position:absolute;content:"";height:13px;width:13px;left:2px;top:2px;background:#fff;border-radius:50%;transition:.16s;box-shadow:0 1px 2px rgba(0,0,0,.22);}
       .switch input:checked + .slider{background:var(--acc);border-color:var(--acc);}
       .switch input:checked + .slider:before{transform:translateX(15px);background:var(--on-acc);}
-      .action-bar{margin-top:14px;padding:10px 13px;border-radius:10px;border:1px solid var(--line);background:var(--surface);display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;}
+      .workspace-pick{margin-bottom:1em;}
+      .workspace-choice{white-space:normal;overflow-wrap:anywhere;height:auto;max-width:100%;}
+      .workspace-choice[aria-pressed=true]{background:var(--fill-2);}
+      .action-bar{flex:none;padding:10px 13px;border-radius:10px;border:1px solid var(--line);background:var(--surface);display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;}
       .setting-group{border:1px solid var(--line);border-radius:11px;padding:13px 15px;background:var(--surface);}
       .setting-row{display:flex;align-items:center;justify-content:space-between;gap:14px;padding:11px 0;border-top:1px solid var(--line);flex-wrap:wrap;}
       .setting-row:first-child{border-top:0;padding-top:0;}
@@ -1177,6 +1220,15 @@
       .modal{width:min(820px,92vw);height:min(80vh,720px);background:var(--paper);color:var(--ink);border:1px solid var(--line-2);border-radius:14px;box-shadow:0 24px 60px rgba(15,23,42,.22);display:flex;flex-direction:column;overflow:hidden;}
       .modal .pane-shell{border-left:0;}
       .close-btn{border:0;background:transparent;font-size:16px;color:var(--ink-3);cursor:pointer;padding:4px 8px;border-radius:6px;}
+      @media(max-height:400px){
+        .backdrop{padding:0;}
+        .modal{height:100dvh;}
+        .pane-header,.action-bar{padding:.4em .8em;}
+        .top-header{margin-bottom:0;}
+        .action-bar .muted{display:none;}
+        .action-bar .btn{padding-inline:.6em;}
+        .action-bar{justify-content:flex-end;}
+      }
       .close-btn:hover{background:var(--fill-1);color:var(--ink);}
     `;
   }
@@ -1200,7 +1252,7 @@
               <h2>Harness Studio</h2>
               <span class="ver-pill">v${esc(ver)}</span>
             </div>
-            ${isModal ? '<button class="close-btn" id="hs-close-btn" title="关闭">✕</button>' : ''}
+            ${isModal ? '<button class="close-btn" id="hs-close-btn" data-tip="关闭">✕</button>' : ''}
           </div>
           <div class="sub-tabs">
             <button class="sub-tab ${activeTab === 'modules' ? 'active' : ''}" data-tab="modules">模块卡片</button>
@@ -1212,6 +1264,13 @@
         <div class="pane-scroll">
           <div class="pane-inner">${bodyHtml}</div>
         </div>
+        ${activeTab === 'modules' ? renderModuleFooter() : ''}
+        ${activeTab === 'workspace' ? `
+        <div class="action-bar">
+          <button class="btn btn-primary" id="hs-save-id-btn" ${state.busy ? 'disabled' : ''}>保存配置</button>
+          <button class="btn btn-ghost" id="hs-init-ws-btn" ${state.busy ? 'disabled' : ''}>初始化工作区骨架</button>
+        </div>
+        ` : ''}
         ${state.toast ? `<div class="toast">${esc(state.toast)}</div>` : ''}
       </div>
     `;
@@ -1249,6 +1308,22 @@
         renderAll();
       });
     });
+    root.getElementById('hs-main-workspace')?.addEventListener('input', (e) => {
+      state.workspaceDraft = e.target.value;
+      state.dirty = true;
+      root.querySelectorAll('[data-project]').forEach((b) => b.setAttribute('aria-pressed', String(state.projects[b.dataset.project].dir === state.workspaceDraft)));
+    });
+    root.querySelectorAll('[data-project]').forEach((b) => b.addEventListener('click', () => {
+      state.workspaceDraft = state.projects[b.dataset.project].dir;
+      state.dirty = true;
+      renderAll();
+    }));
+    root.querySelectorAll('[data-skin]').forEach((b) => b.addEventListener('click', () => {
+      state.quickSkin = b.dataset.skin;
+      if (state.quickSkin !== 'original') state.draftEnabled['harness-theme'] = true;
+      state.dirty = true;
+      renderAll();
+    }));
     root.getElementById('hs-apply-btn')?.addEventListener('click', applyModules);
     root.getElementById('hs-recheck-btn')?.addEventListener('click', runDoctorNow);
     root.getElementById('hs-init-ws-btn')?.addEventListener('click', () => saveWorkspaceAndInit(true, root));
@@ -1390,12 +1465,12 @@
     const dark = isDarkMode();
     if (paneShadow) {
       if (!embeddedOpen) {
-        paneShadow.innerHTML = '';
+        paneShadow.replaceChildren();
         if (paneHost) paneHost.style.display = 'none';
       } else {
         const prevScroll = paneShadow.querySelector('.pane-scroll')?.scrollTop || 0;
         syncPanePosition();
-        paneShadow.innerHTML = `<style>${sharedCss(dark)}</style>${buildInnerHtml(false)}`;
+        window.HarnessUI.renderInto(paneShadow, `<style>${sharedCss(dark)}</style>${buildInnerHtml(false)}`);
         const nextScroll = paneShadow.querySelector('.pane-scroll');
         if (nextScroll && prevScroll > 0) nextScroll.scrollTop = prevScroll;
         bindEvents(paneShadow, false);
@@ -1403,19 +1478,19 @@
     }
     if (modalShadow) {
       if (!modalOpen) {
-        modalShadow.innerHTML = '';
+        modalShadow.replaceChildren();
         if (modalHost) modalHost.style.pointerEvents = 'none';
       } else {
         const prevScroll = modalShadow.querySelector('.pane-scroll')?.scrollTop || 0;
         modalHost.style.pointerEvents = 'auto';
-        modalShadow.innerHTML = `
+        window.HarnessUI.renderInto(modalShadow, `
           <style>${sharedCss(dark)}</style>
           <div class="backdrop" id="hs-backdrop">
             <div class="modal" role="dialog" aria-label="Harness Studio 引导中心">
               ${buildInnerHtml(true)}
             </div>
           </div>
-        `;
+        `);
         const nextScroll = modalShadow.querySelector('.pane-scroll');
         if (nextScroll && prevScroll > 0) nextScroll.scrollTop = prevScroll;
         bindEvents(modalShadow, true);
@@ -1441,10 +1516,18 @@
     if (!disposed && (embeddedOpen || modalOpen)) renderAll();
   }
 
+  function tryAutoOpenOnboarding() {
+    if (!pendingAutoOnboarding || disposed || modalOpen || embeddedOpen || state.config?.onboardingCompleted) return;
+    if (/^\/onboarding(\/|$)/i.test(location.pathname)) return;
+    pendingAutoOnboarding = false;
+    setModalOpen(true, 'modules');
+  }
+
   function start() {
     ensureSettingsMenu();
     window.addEventListener('harness:theme-change', onThemeChange);
     scanTimer = setInterval(() => {
+      tryAutoOpenOnboarding();
       ensureSettingsMenu();
       if (embeddedOpen) syncPanePosition();
     }, 600);
@@ -1458,12 +1541,7 @@
       });
       domObserver.observe(document.body, { childList: true, subtree: true });
     } catch {}
-    if (boot.autoOpenOnboarding) {
-      setTimeout(() => {
-        const onLoginWizard = /^\/onboarding(\/|$)/i.test(String(window.location?.pathname || ''));
-        if (!disposed && !modalOpen && !embeddedOpen && !onLoginWizard) setModalOpen(true);
-      }, 900);
-    }
+    tryAutoOpenOnboarding();
   }
 
   function stop() {

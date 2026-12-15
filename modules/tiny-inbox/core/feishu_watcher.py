@@ -26,6 +26,11 @@ from pathlib import Path
 from typing import Any
 from zoneinfo import ZoneInfo
 
+_RUNTIME = str(Path(__file__).resolve().parents[3] / "shared" / "runtime")
+if _RUNTIME not in sys.path:
+    sys.path.insert(0, _RUNTIME)
+import quiet_agy
+
 _SCRIPT_DIR = str(Path(__file__).resolve().parent)
 if _SCRIPT_DIR not in sys.path:
     sys.path.insert(0, _SCRIPT_DIR)
@@ -468,14 +473,11 @@ def run_decision_runner(
 
     env = build_exec_env()
     env["PA_SKIP_INBOX_HOOK"] = "1"
-    proc = subprocess.run(
+    proc = quiet_agy.run(
         cmd,
         cwd=project_root,
         env=env,
-        capture_output=True,
-        text=True,
         timeout=timeout_sec + 20,
-        check=False,
     )
     out_obj = parse_outer_json(proc.stdout or "")
     if not out_obj or out_obj.get("status") == "ERROR":

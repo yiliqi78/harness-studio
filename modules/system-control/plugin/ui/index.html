@@ -24,6 +24,7 @@
   <script src="/shared/design/ui-kit.js"></script>
   <script src="/shared/themes/registry.js"></script>
   <script src="/shared/runtime/layout-manager.js"></script>
+  <script src="/shared/runtime/ui-kit.js"></script>
   <script src="/shared/runtime/theme-bus.js"></script>
   <script src="/core.js"></script>
   <script>
@@ -45,6 +46,7 @@
       }
       async function rpc(action, payload = {}) {
         switch (action) {
+          case 'switch_workspace': return apiCall('POST', '/api/workspace', payload);
           case 'snapshot': return apiCall('GET', `/api/snapshot?save_health=${payload.save_health ? '1' : '0'}`);
           case 'board_pull': return apiCall('POST', '/api/board/pull', {});
           case 'issue_create': return apiCall('POST', '/api/issues/create', payload);

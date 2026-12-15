@@ -215,7 +215,7 @@
     btn.className = 'dsh-nav-item';
     btn.setAttribute('data-testid', NAV_TEST_ID);
     btn.setAttribute('aria-label', '任务管理');
-    btn.innerHTML = `${NAV_ICON}<span class="dsh-nav-label">任务管理</span>`;
+    window.HarnessUI.renderInto(btn, `${NAV_ICON}<span class="dsh-nav-label">任务管理</span>`);
     btn.addEventListener('click', (e) => {
       e.preventDefault();
       e.stopPropagation();
@@ -361,7 +361,7 @@
       const duration = Number(opts.duration || (isError ? 2000 : 1200));
       applyTheme(toastEl);
       toastEl.setAttribute('data-tone', isError ? 'error' : 'ok');
-      toastEl.innerHTML = isError ? WARN_ICON : CHECK_ICON;
+      window.HarnessUI.renderInto(toastEl, isError ? WARN_ICON : CHECK_ICON);
       const span = document.createElement('span');
       span.textContent = String(text || '');
       toastEl.appendChild(span);
@@ -412,8 +412,8 @@
       hideHoverBtn();
       ctxPath = localPath;
       applyTheme(ctxMenu);
-      ctxCopyItem.title = localPath;
-      ctxRevealItem.title = localPath;
+      ctxCopyItem.dataset.tip = localPath;
+      ctxRevealItem.dataset.tip = localPath;
       ctxMenu.style.display = 'flex';
       const rect = ctxMenu.getBoundingClientRect();
       const pad = 8;
@@ -435,7 +435,7 @@
       clearHideTimer();
       currentLink = hit.el;
       currentPath = hit.localPath;
-      hoverBtn.title = `复制路径：${hit.localPath}`;
+      hoverBtn.dataset.tip = `复制路径：${hit.localPath}`;
       positionHoverBtn(hit.el);
     }
 
@@ -520,7 +520,7 @@
       hoverBtn.className = 'dsh-flc-btn';
       hoverBtn.setAttribute('data-dsh-file-copy', 'btn');
       hoverBtn.setAttribute('aria-label', '复制本地路径');
-      hoverBtn.innerHTML = `${COPY_ICON}<span>复制路径</span>`;
+      window.HarnessUI.renderInto(hoverBtn, `${COPY_ICON}<span>复制路径</span>`);
       hoverBtn.addEventListener('mouseenter', clearHideTimer);
       hoverBtn.addEventListener('mouseleave', () => scheduleHideHoverBtn(160));
       hoverBtn.addEventListener('pointerdown', (e) => {
@@ -550,7 +550,7 @@
       ctxCopyItem.className = 'dsh-flc-item';
       ctxCopyItem.setAttribute('role', 'menuitem');
       ctxCopyItem.setAttribute('data-action', 'copy');
-      ctxCopyItem.innerHTML = `${COPY_ICON}<span>复制本地路径</span>`;
+      window.HarnessUI.renderInto(ctxCopyItem, `${COPY_ICON}<span>复制本地路径</span>`);
       ctxCopyItem.addEventListener('pointerdown', (e) => {
         e.preventDefault();
         e.stopPropagation();
@@ -572,7 +572,7 @@
       ctxRevealItem.className = 'dsh-flc-item';
       ctxRevealItem.setAttribute('role', 'menuitem');
       ctxRevealItem.setAttribute('data-action', 'reveal');
-      ctxRevealItem.innerHTML = `${FOLDER_ICON}<span>在 Finder 中打开</span>`;
+      window.HarnessUI.renderInto(ctxRevealItem, `${FOLDER_ICON}<span>在 Finder 中打开</span>`);
       ctxRevealItem.addEventListener('pointerdown', (e) => {
         e.preventDefault();
         e.stopPropagation();

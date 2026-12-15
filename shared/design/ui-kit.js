@@ -1,4 +1,4 @@
-/* Harness Studio · 通用纯 DOM UI 工具集（零原生 <select>，兼容 Shadow DOM） */
+/* Harness Studio · 通用纯 DOM UI 工具集（零原生选择框，兼容 Shadow DOM） */
 (function (root) {
   'use strict';
 
@@ -165,7 +165,7 @@
           if (on && !oldChk) {
             const sp = document.createElement('span');
             sp.className = 'h-dd__chk';
-            sp.innerHTML = CHECK_SVG;
+            renderInto(sp, CHECK_SVG);
             btn.appendChild(sp);
           } else if (!on && oldChk) {
             oldChk.remove();
@@ -196,11 +196,30 @@
     return el.value || '';
   }
 
+  // Templates escape user data before rendering. Native sanitization keeps SVG,
+  // form fields and data attributes while dropping executable markup.
+  function renderInto(target, markup) {
+    if (root.HarnessTips) root.HarnessTips.beforeRender(target);
+    if (target.setHTML) {
+      target.setHTML(markup, { sanitizer: {} });
+      return;
+    }
+    const parsed = new DOMParser().parseFromString('<body>' + markup, 'text/html');
+    for (const el of parsed.querySelectorAll('script, iframe, object, embed, base')) el.remove();
+    for (const el of parsed.body.querySelectorAll('*')) {
+      for (const attr of [...el.attributes]) {
+        if (/^on/i.test(attr.name) || /^javascript:/i.test(attr.value.trim())) el.removeAttribute(attr.name);
+      }
+    }
+    target.replaceChildren(...parsed.body.childNodes);
+  }
+
   function mountHelpers(scope) {
     if (!scope) return;
     try { if (root.HIcons && typeof root.HIcons.mount === 'function') root.HIcons.mount(scope); } catch {}
     try { if (root.HKnot && typeof root.HKnot.mount === 'function') root.HKnot.mount(scope); } catch {}
     try { if (root.HLively && typeof root.HLively.mount === 'function') root.HLively.mount(scope); } catch {}
+    root.HarnessTips?.bind(scope.getRootNode());
     bindSelectFields(scope);
   }
 
@@ -213,6 +232,7 @@
     bindSelectFields,
     closeAllSelectFields,
     getSelectValue,
+    renderInto,
     mountHelpers,
   };
 

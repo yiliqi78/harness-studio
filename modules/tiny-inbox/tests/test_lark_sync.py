@@ -102,7 +102,7 @@ class BaseInboxTestCase(unittest.TestCase):
                 "self_open_id": "ou_owner",
                 "self_bot_ids": ["cli_bot", "ou_bot"],
                 "users": [
-                    {"name": "小七姐", "open_id": "ou_xiaoqi"},
+                    {"name": "测试成员", "open_id": "ou_member_demo"},
                     {"name": "三亿", "open_id": "ou_sanyi"},
                 ],
                 "chats": [
@@ -437,15 +437,15 @@ class TestLarkSyncAndWatcher(BaseInboxTestCase):
         self.cfg["lark"]["users"].append({"name": "新同事", "open_id": "ou_newbie"})
         self.cfg["lark"]["chats"] = []
 
-        # 模拟老用户 DB 里已有小七姐的历史私聊记录（应零 API 预热）
+        # 模拟老用户 DB 里已有测试成员的历史私聊记录（应零 API 预热）
         inbox_store.upsert_message(
             {
                 "uid": "lark:om_old_dm",
                 "source": "lark",
-                "channel": "私聊:小七姐",
-                "chat_id": "oc_p2p_xiaoqi",
-                "sender_name": "小七姐",
-                "sender_id": "ou_xiaoqi",
+                "channel": "私聊:测试成员",
+                "chat_id": "oc_p2p_member_demo",
+                "sender_name": "测试成员",
+                "sender_id": "ou_member_demo",
                 "content": "历史消息",
                 "received_ts": 1797200000,
                 "sent_at": "2026-12-14 08:00:00",
@@ -473,9 +473,9 @@ class TestLarkSyncAndWatcher(BaseInboxTestCase):
             if "+chat-messages-list" in args:
                 list_calls.append(args)
                 cid = args[args.index("--chat-id") + 1]
-                if cid == "oc_p2p_xiaoqi":
+                if cid == "oc_p2p_member_demo":
                     # 模拟飞书返回占位名「用户898770」
-                    msgs = [_make_raw_msg("om_dm_1", cid, t1 - 30, "ou_xiaoqi", "用户898770", "私聊内容")]
+                    msgs = [_make_raw_msg("om_dm_1", cid, t1 - 30, "ou_member_demo", "用户898770", "私聊内容")]
                 else:
                     msgs = [_make_raw_msg("om_dm_2", cid, t1 - 20, "ou_sanyi", "三亿", "你好")]
                 return {
@@ -508,19 +508,19 @@ class TestLarkSyncAndWatcher(BaseInboxTestCase):
 
         self.assertTrue(res1["ok"])
         self.assertEqual(res1["added"], 2)
-        # 第一轮只批查了 DB 里缺失的 [ou_sanyi, ou_newbie]，没查已预热的 ou_xiaoqi；第二轮 0 次
+        # 第一轮只批查了 DB 里缺失的 [ou_sanyi, ou_newbie]，没查已预热的 ou_member_demo；第二轮 0 次
         self.assertEqual(p2p_calls, [["ou_sanyi", "ou_newbie"]])
         # 拉消息全部用 --chat-id，绝不用 --user-id
         for c in list_calls:
             self.assertIn("--chat-id", c)
             self.assertNotIn("--user-id", c)
-        # 占位符名被自动纠正为白名单名字「小七姐」
+        # 占位符名被自动纠正为白名单名字「测试成员」
         detail = inbox_store.get_message_detail("lark:om_dm_1")
         self.assertIsNotNone(detail)
         assert detail is not None
-        self.assertEqual(detail["sender_name"], "小七姐")
+        self.assertEqual(detail["sender_name"], "测试成员")
         self.assertTrue(res2["ok"])
-        self.assertEqual(search_chat_ids, [["oc_p2p_xiaoqi", "oc_p2p_sanyi"]])
+        self.assertEqual(search_chat_ids, [["oc_p2p_member_demo", "oc_p2p_sanyi"]])
 
     def test_6_batch_search_only_pulls_changed_chats_and_reconcile_catches_missed(self) -> None:
         """批量搜索只拉有动静的会话；长连接已入库时不调 mget/list；搜索漏掉的消息由每小时核对补齐。"""
@@ -548,8 +548,8 @@ class TestLarkSyncAndWatcher(BaseInboxTestCase):
                 "source": "lark",
                 "channel": "群聊:群A",
                 "chat_id": "oc_a",
-                "sender_name": "小七姐",
-                "sender_id": "ou_xiaoqi",
+                "sender_name": "测试成员",
+                "sender_id": "ou_member_demo",
                 "content": "ws 已经收到",
                 "received_ts": t1 - 50,
                 "sent_at": "2026-12-14 10:00:00",
@@ -713,8 +713,8 @@ class TestLarkSyncAndWatcher(BaseInboxTestCase):
             "channel": "群聊:产品群",
             "chat_id": "oc_group_1",
             "message_id": "om_reply_once",
-            "sender_name": "小七姐",
-            "sender_id": "ou_xiaoqi",
+            "sender_name": "测试成员",
+            "sender_id": "ou_member_demo",
             "sender_type": "user",
             "content": "@小念 收到请回一下",
             "msg_type": "text",

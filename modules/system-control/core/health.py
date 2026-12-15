@@ -15,15 +15,8 @@ from pathlib import Path
 from typing import Any
 
 from board_store import load_board_data
-from paths import (
-    AGENTS_DIR,
-    BACKUP_DIR,
-    CSV_FILES,
-    DATA_DIR,
-    HEALTH_HISTORY_PATH,
-    HOME,
-    WORKSPACE,
-)
+import paths
+from paths import HOME, DATA_DIR, HEALTH_HISTORY_PATH
 from profile import (
     GLOBAL_PROFILE_PATH,
     detect_active_clients,
@@ -55,7 +48,7 @@ def _file_kb(p: Path) -> float:
 
 
 def _check_entry_size() -> dict[str, Any]:
-    agents_kb = _file_kb(WORKSPACE / "AGENTS.md")
+    agents_kb = _file_kb(paths.workspace() / "AGENTS.md")
     gemini_kb = _file_kb(HOME / ".gemini" / "config" / "GEMINI.md")
     mx = max(agents_kb, gemini_kb)
     if mx > 25:
@@ -78,7 +71,7 @@ def _check_entry_size() -> dict[str, Any]:
 
 def _check_memory_freshness(profile: dict[str, Any]) -> dict[str, Any]:
     candidates = [str(p) for p in (profile.get("memory_paths") or []) if str(p).strip()]
-    mem_path = find_first_existing(candidates, WORKSPACE)
+    mem_path = find_first_existing(candidates, paths.workspace())
     if mem_path is None:
         return _skip_item(
             num=2,
@@ -138,8 +131,8 @@ def _check_roles_and_skills() -> dict[str, Any]:
     skill_roots = [
         HOME / ".agents" / "skills",
         HOME / ".gemini" / "config" / "skills",
-        WORKSPACE / ".agents" / "skills",
-        WORKSPACE / ".claude" / "skills",
+        paths.workspace() / ".agents" / "skills",
+        paths.workspace() / ".claude" / "skills",
     ]
     seen_targets: dict[str, dict[str, str]] = {}
     broken_links: list[str] = []
@@ -171,8 +164,8 @@ def _check_roles_and_skills() -> dict[str, Any]:
         else:
             identical_dups.append(k)
     role_over = []
-    if AGENTS_DIR.exists():
-        for d in AGENTS_DIR.iterdir():
+    if paths.agents_dir().exists():
+        for d in paths.agents_dir().iterdir():
             if d.is_dir() and not d.name.startswith("_"):
                 for fname in ("MEMORY.md", "memory.md"):
                     m = d / fname
@@ -204,7 +197,7 @@ def _check_roles_and_skills() -> dict[str, Any]:
 def _check_hooks_effective(profile: dict[str, Any]) -> dict[str, Any]:
     active_clients = detect_active_clients(profile)
     claude_needed = "claude" in active_clients
-    claude_cfg = WORKSPACE / ".claude" / "settings.json"
+    claude_cfg = paths.workspace() / ".claude" / "settings.json"
     gemini_cfg = HOME / ".gemini" / "config" / "hooks.json"
     plugins_dir = HOME / ".gemini" / "config" / "plugins"
     claude_ok = claude_cfg.exists() and len(claude_cfg.read_text(encoding="utf-8", errors="ignore")) > 20
@@ -339,13 +332,13 @@ def _list_git_tracked_files(workspace: Path) -> set[str]:
 
 def _check_icloud_conflicts(force_refresh: bool = False) -> dict[str, Any]:
     now_ts = time.time()
-    if not force_refresh and (now_ts - float(_ICLOUD_CACHE.get("ts") or 0.0)) < _ICLOUD_CACHE_TTL:
+    if not force_refresh and _ICLOUD_CACHE.get("workspace") == paths.workspace() and (now_ts - float(_ICLOUD_CACHE.get("ts") or 0.0)) < _ICLOUD_CACHE_TTL:
         found = list(_ICLOUD_CACHE.get("found") or [])
     else:
         found = []
-        if WORKSPACE.exists():
-            tracked = _list_git_tracked_files(WORKSPACE)
-            for root, dirs, files in os.walk(WORKSPACE):
+        if paths.workspace().exists():
+            tracked = _list_git_tracked_files(paths.workspace())
+            for root, dirs, files in os.walk(paths.workspace()):
                 dirs[:] = [
                     d for d in dirs
                     if d not in (".git", "node_modules", "__pycache__", ".venv", "worktrees")
@@ -354,7 +347,7 @@ def _check_icloud_conflicts(force_refresh: bool = False) -> dict[str, Any]:
                     if re.search(r" 2(\.[^.]+)?$", fn):
                         full = Path(root) / fn
                         try:
-                            rel = full.relative_to(WORKSPACE).as_posix()
+                            rel = full.relative_to(paths.workspace()).as_posix()
                         except ValueError:
                             rel = ""
                         if rel and rel in tracked:
@@ -364,6 +357,7 @@ def _check_icloud_conflicts(force_refresh: bool = False) -> dict[str, Any]:
                             break
                 if len(found) >= 10:
                     break
+        _ICLOUD_CACHE["workspace"] = paths.workspace()
         _ICLOUD_CACHE["ts"] = now_ts
         _ICLOUD_CACHE["found"] = list(found)
     st = "FAIL" if len(found) >= 5 else ("WARN" if found else "PASS")
@@ -380,8 +374,8 @@ def _check_icloud_conflicts(force_refresh: bool = False) -> dict[str, Any]:
 
 
 def _check_bitable_sync(board: dict[str, Any], profile: dict[str, Any]) -> dict[str, Any]:
-    board_dir = resolve_user_path(str(profile.get("board_dir") or CSV_FILES["issues"].parent), WORKSPACE)
-    csv_p = board_dir / CSV_FILES["issues"].name
+    board_dir = resolve_user_path(str(profile.get("board_dir") or paths.csv_files()["issues"].parent), paths.workspace())
+    csv_p = board_dir / paths.csv_files()["issues"].name
     if not csv_p.exists():
         return _skip_item(
             num=8,
@@ -413,7 +407,7 @@ def _check_bitable_sync(board: dict[str, Any], profile: dict[str, Any]) -> dict[
 
 
 def _check_backup_coverage(profile: dict[str, Any]) -> dict[str, Any]:
-    bdir = resolve_user_path(str(profile.get("backup_dir") or BACKUP_DIR), WORKSPACE)
+    bdir = resolve_user_path(str(profile.get("backup_dir") or paths.backup_dir()), paths.workspace())
     cnt = len(list(bdir.iterdir())) if bdir.exists() else 0
     if cnt == 0:
         return _skip_item(
@@ -439,7 +433,7 @@ def _check_backup_coverage(profile: dict[str, Any]) -> dict[str, Any]:
 
 def _check_weekly_rhythm(profile: dict[str, Any]) -> dict[str, Any]:
     candidates = [str(p) for p in (profile.get("rhythm_paths") or []) if str(p).strip()]
-    wk = find_first_existing(candidates, WORKSPACE)
+    wk = find_first_existing(candidates, paths.workspace())
     if wk is None:
         return _skip_item(
             num=10,
@@ -465,8 +459,8 @@ def _check_weekly_rhythm(profile: dict[str, Any]) -> dict[str, Any]:
 
 
 def _check_stalled_projects(profile: dict[str, Any]) -> dict[str, Any]:
-    board_dir = resolve_user_path(str(profile.get("board_dir") or CSV_FILES["projects"].parent), WORKSPACE)
-    proj_csv = board_dir / CSV_FILES["projects"].name
+    board_dir = resolve_user_path(str(profile.get("board_dir") or paths.csv_files()["projects"].parent), paths.workspace())
+    proj_csv = board_dir / paths.csv_files()["projects"].name
     if not proj_csv.exists():
         return _skip_item(
             num=11,
@@ -504,8 +498,8 @@ def _check_stalled_projects(profile: dict[str, Any]) -> dict[str, Any]:
 
 
 def _check_backlog(board: dict[str, Any], profile: dict[str, Any]) -> dict[str, Any]:
-    board_dir = resolve_user_path(str(profile.get("board_dir") or CSV_FILES["issues"].parent), WORKSPACE)
-    issues_csv = board_dir / CSV_FILES["issues"].name
+    board_dir = resolve_user_path(str(profile.get("board_dir") or paths.csv_files()["issues"].parent), paths.workspace())
+    issues_csv = board_dir / paths.csv_files()["issues"].name
     if not issues_csv.exists():
         return _skip_item(
             num=12,
@@ -539,7 +533,7 @@ def _load_recent_insights(profile: dict[str, Any]) -> list[dict[str, str]]:
     log_sources: list[tuple[str, Path]] = []
     for entry in raw_sources:
         if isinstance(entry, dict) and entry.get("label") and entry.get("path"):
-            log_sources.append((str(entry["label"]), resolve_user_path(str(entry["path"]), WORKSPACE)))
+            log_sources.append((str(entry["label"]), resolve_user_path(str(entry["path"]), paths.workspace())))
     for label, p in log_sources:
         if not p.exists():
             continue

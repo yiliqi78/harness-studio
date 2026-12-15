@@ -9,51 +9,53 @@ import time
 from pathlib import Path
 from typing import Any
 
-from paths import HARNESS_PM_DIR, HOME, SYNC_BITABLE, WORKSPACE
+import paths
+from paths import HOME
 
 # 白名单工具脚本：readonly=True 可一键直跑；readonly=False 必须传 confirmed=True
-MANAGED_SCRIPTS: list[dict[str, Any]] = [
-    {
-        "id": "bitable-pull",
-        "name": "拉取飞书双轨四表到本地 CSV",
-        "group": "同步",
-        "readonly": True,
-        "desc": "从飞书多维表同步项目总表、改进看板、改动记录与灵感池。",
-        "cmd": ["python3", str(SYNC_BITABLE), "pull"],
-        "path": str(SYNC_BITABLE),
-        "deps": ["lark-cli", "python3"],
-    },
-    {
-        "id": "harness-healthcheck",
-        "name": "运行原版 8 项工作间体检脚本",
-        "group": "体检",
-        "readonly": True,
-        "desc": "输出工作间静态文件与定时任务的体检报告。",
-        "cmd": ["python3", str(HARNESS_PM_DIR / "scripts" / "harness_healthcheck.py")],
-        "path": str(HARNESS_PM_DIR / "scripts" / "harness_healthcheck.py"),
-        "deps": ["python3"],
-    },
-    {
-        "id": "hook-healthcheck",
-        "name": "检查 Hook 注册与脚本语法",
-        "group": "体检",
-        "readonly": True,
-        "desc": "核查 Claude Hook 路径与脚本可执行状态。",
-        "cmd": ["bash", str(WORKSPACE / ".claude" / "scripts" / "hook-healthcheck.sh")],
-        "path": str(WORKSPACE / ".claude" / "scripts" / "hook-healthcheck.sh"),
-        "deps": ["bash"],
-    },
-    {
-        "id": "memory-maintenance",
-        "name": "执行记忆衰减与维护脚本",
-        "group": "记忆维护",
-        "readonly": False,
-        "desc": "检查并维护长期记忆衰减记录（会写入维护日志或修改记忆状态，需二次确认）。",
-        "cmd": ["python3", str(WORKSPACE / ".claude" / "scripts" / "daily-maintenance.py")],
-        "path": str(WORKSPACE / ".claude" / "scripts" / "daily-maintenance.py"),
-        "deps": ["python3"],
-    },
-]
+def managed_scripts() -> list[dict[str, Any]]:
+    return [
+        {
+            "id": "bitable-pull",
+            "name": "拉取飞书双轨四表到本地 CSV",
+            "group": "同步",
+            "readonly": True,
+            "desc": "从飞书多维表同步项目总表、改进看板、改动记录与灵感池。",
+            "cmd": ["python3", str(paths.sync_bitable()), "pull"],
+            "path": str(paths.sync_bitable()),
+            "deps": ["lark-cli", "python3"],
+        },
+        {
+            "id": "harness-healthcheck",
+            "name": "运行原版 8 项工作间体检脚本",
+            "group": "体检",
+            "readonly": True,
+            "desc": "输出工作间静态文件与定时任务的体检报告。",
+            "cmd": ["python3", str(paths.agents_dir() / "Harness产品经理" / "scripts" / "harness_healthcheck.py")],
+            "path": str(paths.agents_dir() / "Harness产品经理" / "scripts" / "harness_healthcheck.py"),
+            "deps": ["python3"],
+        },
+        {
+            "id": "hook-healthcheck",
+            "name": "检查 Hook 注册与脚本语法",
+            "group": "体检",
+            "readonly": True,
+            "desc": "核查 Claude Hook 路径与脚本可执行状态。",
+            "cmd": ["bash", str(paths.workspace() / ".claude" / "scripts" / "hook-healthcheck.sh")],
+            "path": str(paths.workspace() / ".claude" / "scripts" / "hook-healthcheck.sh"),
+            "deps": ["bash"],
+        },
+        {
+            "id": "memory-maintenance",
+            "name": "执行记忆衰减与维护脚本",
+            "group": "记忆维护",
+            "readonly": False,
+            "desc": "检查并维护长期记忆衰减记录（会写入维护日志或修改记忆状态，需二次确认）。",
+            "cmd": ["python3", str(paths.workspace() / ".claude" / "scripts" / "daily-maintenance.py")],
+            "path": str(paths.workspace() / ".claude" / "scripts" / "daily-maintenance.py"),
+            "deps": ["python3"],
+        },
+    ]
 
 
 def _tail_file(path_str: str, max_lines: int = 3) -> tuple[str, str]:
@@ -106,7 +108,7 @@ def list_scripts_and_services() -> dict[str, Any]:
     services: list[dict[str, Any]] = []
     if la_dir.exists():
         for p in sorted(la_dir.glob("*.plist")):
-            if not any(k in p.name for k in ("se77en", "tiemei", "tiny", "tokenic", "harness", "role", "daily", "ceo")):
+            if not any(k in p.name for k in ("tiny-inbox", "system-control", "mind-pack", "praise-me", "harness", "role", "daily", "ceo")):
                 continue
             try:
                 with p.open("rb") as f:
@@ -135,7 +137,7 @@ def list_scripts_and_services() -> dict[str, Any]:
             })
 
     scripts = []
-    for item in MANAGED_SCRIPTS:
+    for item in managed_scripts():
         exists = Path(item["path"]).exists()
         scripts.append({**item, "exists": exists})
 
@@ -147,7 +149,7 @@ def list_scripts_and_services() -> dict[str, Any]:
 
 
 def run_script(script_id: str, confirmed: bool = False) -> dict[str, Any]:
-    target = next((s for s in MANAGED_SCRIPTS if s["id"] == script_id), None)
+    target = next((s for s in managed_scripts() if s["id"] == script_id), None)
     if not target:
         return {"ok": False, "error": f"未找到脚本：{script_id}"}
     if not Path(target["path"]).exists():

@@ -2,7 +2,7 @@
 // 1. Mounts left-sidebar "角色管理" entry + Shadow DOM popover via CDP
 // 2. Bridges role inventory, file editing, wish log, and Role Designer v2 creation to ~/.role-manager HTTP API
 // 3. Connects to Antigravity ConversationService to launch role sessions, blank-window evals, and guided interviews
-import { execFile } from 'node:child_process';
+import { startQuietConversation } from '../../../../../shared/runtime/quiet-agy.mjs';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -98,32 +98,7 @@ async function createAntigravityConversation({ title, prompt }) {
   }
 
   if (!convId) {
-    const agyBin = [
-      path.join(os.homedir(), '.local/bin/agy'),
-      '/usr/local/bin/agy',
-      '/opt/homebrew/bin/agy',
-    ].find((p) => fs.existsSync(p));
-    if (agyBin) {
-      convId = await new Promise((resolve) => {
-        execFile(
-          agyBin,
-          ['--output-format', 'json', '--print-timeout', '45s', '-p', String(prompt || '')],
-          { timeout: 50000, maxBuffer: 4 * 1024 * 1024 },
-          (_err, stdout) => {
-            const s = String(stdout || '');
-            const idx = s.indexOf('{');
-            if (idx >= 0) {
-              try {
-                const obj = JSON.parse(s.slice(idx));
-                resolve(String(obj.conversation_id || ''));
-                return;
-              } catch {}
-            }
-            resolve('');
-          },
-        );
-      });
-    }
+    convId = await startQuietConversation(prompt);
   }
 
   if (!convId) {

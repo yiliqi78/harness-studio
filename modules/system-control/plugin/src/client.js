@@ -212,7 +212,7 @@
     btn.className = 'hc-nav-item';
     btn.setAttribute('data-testid', NAV_TEST_ID);
     btn.setAttribute('aria-label', '系统中控');
-    btn.innerHTML = `${NAV_ICON}<span class="hc-nav-label">系统中控</span>`;
+    window.HarnessUI.renderInto(btn, `${NAV_ICON}<span class="hc-nav-label">系统中控</span>`);
     btn.addEventListener('click', (e) => {
       e.preventDefault();
       e.stopPropagation();

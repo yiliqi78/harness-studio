@@ -25,6 +25,11 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+_RUNTIME = str(Path(__file__).resolve().parents[3] / "shared" / "runtime")
+if _RUNTIME not in sys.path:
+    sys.path.insert(0, _RUNTIME)
+import quiet_agy
+
 import role_store
 
 _SHARED_DIR = Path(__file__).resolve().parents[3] / "shared"
@@ -925,12 +930,9 @@ def synthesize_workflow_recommendations(
                 "evidence_pack": evidence_pack,
             }
         try:
-            proc = subprocess.run(
+            proc = quiet_agy.run(
                 [agy_bin, "--output-format", "json", "--print-timeout", "75s", "-p", prompt],
-                capture_output=True,
-                text=True,
                 timeout=90,
-                check=False,
             )
             model_text = (proc.stdout or "").strip()
             if not model_text:

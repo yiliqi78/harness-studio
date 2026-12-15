@@ -172,10 +172,10 @@ def cmd_brief(args: argparse.Namespace) -> None:
     source_label = "独立思维行囊" if note_source == "mind-pack" else "本地行囊"
 
     print(f"[任务管理简报] {today_str}（06:00 切日）｜本地服务 {api_status}")
-    print(f"- 今日会话：{len(today_sessions)} 个活跃（业务 {work_today} / 早晚盘 {routine_today} / 延展 {drifted_today}）；昨日待接续 {yesterday_cnt} 个")
+    print(f"- 今日会话：{len(today_sessions)} 个活跃（业务 {work_today} / 开工与收工 {routine_today} / 延展 {drifted_today}）；昨日待接续 {yesterday_cnt} 个")
     print(f"- 焦点与待办：今日焦点 {len(focus_items)} 项{focus_hint}；未完成待办 {total_open_todos} 项（本地 {open_local} / {inbox_part}）；交接 {len(handoffs)} 项")
     print(f"- 思维行囊：活跃便签 {note_counts.get('active_notes', 0)} 条（置顶 {note_counts.get('pinned_notes', 0)} / 今日 {note_counts.get('today_notes', 0)}，数据源 {source_label}）")
-    print(f"- 最新早晚盘：早盘 {_format_brief_doc(latest_open)}；晚盘 {_format_brief_doc(latest_close)}")
+    print(f"- 最新交接：晨间开工 {_format_brief_doc(latest_open)}；傍晚收工 {_format_brief_doc(latest_close)}")
 
 
 def cmd_status(_args: argparse.Namespace) -> None:

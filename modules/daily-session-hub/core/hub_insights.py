@@ -18,6 +18,11 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
+_RUNTIME = str(Path(__file__).resolve().parents[3] / "shared" / "runtime")
+if _RUNTIME not in sys.path:
+    sys.path.insert(0, _RUNTIME)
+import quiet_agy
+
 import hub_store
 
 BEIJING_TZ = timezone(timedelta(hours=8))
@@ -25,6 +30,8 @@ BEIJING_TZ = timezone(timedelta(hours=8))
 DAY_ROUTINE_KEYWORDS = (
     "day open",
     "day close",
+    "晨间开工",
+    "傍晚收工",
     "早盘",
     "晚盘",
     "每日交接",
@@ -379,9 +386,9 @@ def build_today_brief() -> dict[str, Any]:
                 "highlights": _extract_bullets(content, 5),
                 "preview": hub_store._clean_snippet(content, 200),
             }
-            if ("open" in name.lower() or "早盘" in name) and latest_open is None:
+            if ("open" in name.lower() or "早盘" in name or "晨间开工" in name) and latest_open is None:
                 latest_open = entry
-            elif ("close" in name.lower() or "晚盘" in name) and latest_close is None:
+            elif ("close" in name.lower() or "晚盘" in name or "傍晚收工" in name) and latest_close is None:
                 latest_close = entry
             if latest_open and latest_close:
                 break
@@ -685,7 +692,7 @@ def generate_insights(period: str = "7d", force: bool = False) -> dict[str, Any]
     if routine_count >= 2:
         session_tips.append(
             {
-                "title": "把早晚盘交接统一收束进「今日启动」",
+                "title": "把开工与收工交接统一收束进「今日启动」",
                 "detail": f"{_period_label(period)}共产生了 {routine_count} 个零散的 Day Open / Day Close 对话，建议在「今日启动」页一键收束并归档，保持左侧对话区只留主线任务。",
             }
         )
@@ -737,12 +744,12 @@ def generate_insights(period: str = "7d", force: bool = False) -> dict[str, Any]
                 '{"session_tips":[{"title":"12字内标题","detail":"2句话内的具体协作建议"}],'
                 '"system_ideas":[{"title":"14字内标题","detail":"2句话内的系统迭代方向","evidence":"涉及的日期或话题","category":"外部新玩法引入"}]}\n'
                 "要求：说人话、直接给具体事实和可执行建议，session_tips 给 2-3 条，system_ideas 给 1-3 条。\n\n"
-                f"统计：业务会话 {len(work_sessions)} 个，早晚盘 {routine_count} 个，平均 {avg_turns} 轮，漂移 {len(drifted_sessions)} 个。\n"
+                f"统计：业务会话 {len(work_sessions)} 个，开工与收工 {routine_count} 个，平均 {avg_turns} 轮，漂移 {len(drifted_sessions)} 个。\n"
                 "近期会话：\n" + "\n".join(sample_lines) + "\n"
                 + ("近期便签：\n" + "\n".join(note_lines) if note_lines else "")
             )
             try:
-                proc = subprocess.run(
+                proc = quiet_agy.run(
                     [
                         agy_bin,
                         "--model",
@@ -755,8 +762,6 @@ def generate_insights(period: str = "7d", force: bool = False) -> dict[str, Any]
                         "-p",
                         prompt,
                     ],
-                    capture_output=True,
-                    text=True,
                     timeout=32,
                 )
                 if proc.returncode == 0 and proc.stdout:
@@ -790,8 +795,6 @@ def generate_insights(period: str = "7d", force: bool = False) -> dict[str, Any]
 
 # ───────── Feishu Harness Board (Direct Bitable + On-Demand Fallback SQLite) ─────────
 
-DEFAULT_BITABLE_BASE_TOKEN = "NtZabOmiTaoePBs4xjVc2g22n2c"
-DEFAULT_ISSUES_TABLE_ID = "tblPjG9GArGZKQZx"
 
 VALID_ISSUE_CATEGORIES = (
     "记忆冲突或失效",
@@ -826,7 +829,7 @@ def _bitable_target() -> tuple[str, str]:
                 return base_token, table_id
         except Exception:
             pass
-    return DEFAULT_BITABLE_BASE_TOKEN, DEFAULT_ISSUES_TABLE_ID
+    return "", ""
 
 
 def _build_cli_env() -> dict[str, str]:
@@ -894,6 +897,8 @@ def _fetch_feishu_board_issues(force: bool = False) -> tuple[bool, list[dict[str
         return bool(_board_cache["available"]), list(_board_cache["issues"]), str(_board_cache["error"])
 
     base_token, table_id = _bitable_target()
+    if not base_token or not table_id:
+        return False, [], "未配置飞书看板"
     try:
         data = _run_lark_base(
             ["+record-list", "--base-token", base_token, "--table-id", table_id, "--format", "json"],

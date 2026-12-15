@@ -194,7 +194,7 @@
     btn.className = 'tiny-inbox-nav-item';
     btn.setAttribute('data-testid', NAV_TEST_ID);
     btn.setAttribute('aria-label', '团队通讯');
-    btn.innerHTML = `${NAV_ICON}<span class="tiny-inbox-nav-label">团队通讯</span><span class="tiny-inbox-nav-badge" hidden></span>`;
+    window.HarnessUI.renderInto(btn, `${NAV_ICON}<span class="tiny-inbox-nav-label">团队通讯</span><span class="tiny-inbox-nav-badge" hidden></span>`);
     btn.addEventListener('click', (e) => {
       e.preventDefault();
       e.stopPropagation();

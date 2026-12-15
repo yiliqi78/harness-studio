@@ -310,7 +310,7 @@
         el.className = 'dsh-toast';
         root.appendChild(el);
       }
-      el.innerHTML = '';
+      el.replaceChildren();
       const txt = document.createElement('span');
       txt.textContent = msg;
       el.appendChild(txt);
@@ -582,6 +582,7 @@
       state.insightsLoading = true;
       render();
       const res = await rpc('insights_get', { period, force }).catch(() => ({ ok: false }));
+      if (state.insightPeriod !== period) return;
       if (res && res.ok) {
         state.insights = res;
         state.pushedIdeas = (res.pushed_ideas && typeof res.pushed_ideas === 'object')
@@ -812,10 +813,10 @@
       function renderStatusPill(link, extraStyle = '') {
         if (link.status === 'active') {
           const tip = link.startedAt ? `已发起对话 · ${relTime(link.startedAt)}` : '已关联进行中对话';
-          return `<span class="dsh-status-pill running"${extraStyle ? ` style="${extraStyle}"` : ''} title="${esc(tip)}">进行中</span>`;
+          return `<span class="dsh-status-pill running"${extraStyle ? ` style="${extraStyle}"` : ''} data-tip="${esc(tip)}">进行中</span>`;
         }
         if (link.status === 'archived') {
-          return `<span class="dsh-status-pill archived"${extraStyle ? ` style="${extraStyle}"` : ''} title="关联对话已归档，可重新发起">已归档</span>`;
+          return `<span class="dsh-status-pill archived"${extraStyle ? ` style="${extraStyle}"` : ''} data-tip="关联对话已归档，可重新发起">已归档</span>`;
         }
         return '';
       }
@@ -864,14 +865,14 @@
         <div class="dsh-toolbar">
           <span class="dsh-time">${esc(b.date || '今日')} · ${focusItems.length ? `${focusItems.length} 项焦点` : '暂无紧急焦点'} · ${totalOpen} 项待办</span>
           <div class="dsh-action-group" style="margin-left:auto;">
-            <button type="button" class="dsh-btn xs" data-action="collect-brief" data-mode="open" ${state.briefLoading ? 'disabled' : ''}>${state.briefLoading && state.briefLoadingMode === 'open' ? '更新中…' : '更新早盘'}</button>
-            <button type="button" class="dsh-btn xs" data-action="collect-brief" data-mode="close" ${state.briefLoading ? 'disabled' : ''}>${state.briefLoading && state.briefLoadingMode === 'close' ? '更新中…' : '更新晚盘'}</button>
+            <button type="button" class="dsh-btn xs" data-action="collect-brief" data-mode="open" data-tip="汇总昨日遗留和今天要跟进的任务" ${state.briefLoading ? 'disabled' : ''}>${state.briefLoading && state.briefLoadingMode === 'open' ? '更新中…' : '晨间开工'}</button>
+            <button type="button" class="dsh-btn xs" data-action="collect-brief" data-mode="close" data-tip="整理今天的进展，把未完成的事留到明天" ${state.briefLoading ? 'disabled' : ''}>${state.briefLoading && state.briefLoadingMode === 'close' ? '更新中…' : '傍晚收工'}</button>
           </div>
         </div>
         ${state.briefLoading ? `
           <div class="dsh-inline-progress">
             <div class="dsh-prog-top">
-              <span class="dsh-prog-label-wrap"><span class="dsh-spin-dot"></span><span class="dsh-prog-label">正在采集${state.briefLoadingMode === 'close' ? '晚盘' : '早盘'}数据并同步交接待办…</span></span>
+              <span class="dsh-prog-label-wrap"><span class="dsh-spin-dot"></span><span class="dsh-prog-label">正在采集${state.briefLoadingMode === 'close' ? '傍晚收工' : '晨间开工'}数据并同步交接待办…</span></span>
               <span class="dsh-prog-meta">约 15 秒</span>
             </div>
             <div class="h-bar h-bar--busy"><i></i></div>
@@ -908,8 +909,8 @@
                 </div>
                 <div class="dsh-action-group" style="flex:none;">
                   ${isRunning ? `
-                    <button type="button" class="dsh-btn xs ghost dsh-row-hover-op" data-action="${startAction}" ${startAttr} ${state.launchingKey ? 'disabled' : ''} title="重新发起新对话">${state.launchingKey === lockK ? '创建中…' : '重开'}</button>
-                    <button type="button" class="dsh-btn xs soft" data-action="open-conv" data-id="${esc(link.cid)}" title="跳转到已发起的对话">查看对话</button>
+                    <button type="button" class="dsh-btn xs ghost dsh-row-hover-op" data-action="${startAction}" ${startAttr} ${state.launchingKey ? 'disabled' : ''} data-tip="重新发起新对话">${state.launchingKey === lockK ? '创建中…' : '重开'}</button>
+                    <button type="button" class="dsh-btn xs soft" data-action="open-conv" data-id="${esc(link.cid)}" data-tip="跳转到已发起的对话">查看对话</button>
                   ` : `
                     <button type="button" class="dsh-btn xs primary" data-action="${startAction}" ${startAttr} ${state.launchingKey ? 'disabled' : ''}>${state.launchingKey === lockK ? '创建中…' : startLabel}</button>
                   `}
@@ -944,15 +945,15 @@
               const isArchived = link.status === 'archived';
               return `
               <div class="dsh-todo-row${isRunning ? ' is-running' : ''}">
-                <button type="button" class="dsh-todo-chk" role="checkbox" aria-checked="false" data-action="inbox-todo-toggle" data-id="${esc(t.uid)}" title="标记完成"><svg viewBox="0 0 12 12"><polyline points="2.2 6.2 4.8 8.8 9.8 3.2"/></svg></button>
+                <button type="button" class="dsh-todo-chk" role="checkbox" aria-checked="false" data-action="inbox-todo-toggle" data-id="${esc(t.uid)}" data-tip="标记完成"><svg viewBox="0 0 12 12"><polyline points="2.2 6.2 4.8 8.8 9.8 3.2"/></svg></button>
                 <div class="dsh-carry-text">
                   <div><span class="dsh-tag" style="margin-right:5px;">收件箱</span>${esc(t.title)}${renderStatusPill(link, 'margin-left:6px;')}</div>
                   <div class="dsh-carry-meta">${esc(t.context)}</div>
                 </div>
                 <div class="dsh-todo-row-ops">
                   ${isRunning ? `
-                    <button type="button" class="dsh-btn xs ghost dsh-todo-hover-op" data-action="inbox-todo-start" data-id="${esc(t.uid)}" ${state.launchingKey ? 'disabled' : ''} title="重新发起新对话">${state.launchingKey === `inbox:${t.uid}` ? '创建中…' : '重开'}</button>
-                    <button type="button" class="dsh-btn xs soft" data-action="open-conv" data-id="${esc(link.cid)}" title="跳转到已发起的对话">查看对话</button>
+                    <button type="button" class="dsh-btn xs ghost dsh-todo-hover-op" data-action="inbox-todo-start" data-id="${esc(t.uid)}" ${state.launchingKey ? 'disabled' : ''} data-tip="重新发起新对话">${state.launchingKey === `inbox:${t.uid}` ? '创建中…' : '重开'}</button>
+                    <button type="button" class="dsh-btn xs soft" data-action="open-conv" data-id="${esc(link.cid)}" data-tip="跳转到已发起的对话">查看对话</button>
                   ` : `
                     <button type="button" class="dsh-btn xs soft" data-action="inbox-todo-start" data-id="${esc(t.uid)}" ${state.launchingKey ? 'disabled' : ''}>${state.launchingKey === `inbox:${t.uid}` ? '创建中…' : (isArchived ? '重新开始' : '开始')}</button>
                   `}
@@ -966,7 +967,7 @@
               const isArchived = link.status === 'archived';
               return `
               <div class="dsh-todo-row${isRunning ? ' is-running' : ''}">
-                <button type="button" class="dsh-todo-chk" role="checkbox" aria-checked="false" data-action="carry-toggle" data-id="${esc(c.id)}" title="标记完成"><svg viewBox="0 0 12 12"><polyline points="2.2 6.2 4.8 8.8 9.8 3.2"/></svg></button>
+                <button type="button" class="dsh-todo-chk" role="checkbox" aria-checked="false" data-action="carry-toggle" data-id="${esc(c.id)}" data-tip="标记完成"><svg viewBox="0 0 12 12"><polyline points="2.2 6.2 4.8 8.8 9.8 3.2"/></svg></button>
                 ${state.editingCarryId === c.id ? `
                   <input class="dsh-todo-edit-inp" type="text" value="${esc(state.editCarryDraft)}" data-input="carry-edit-title" data-id="${esc(c.id)}" />
                   <div class="dsh-todo-row-ops">
@@ -979,11 +980,11 @@
                     ${c.context ? `<div class="dsh-carry-meta">${esc(c.context)}</div>` : ''}
                   </div>
                   <div class="dsh-todo-row-ops">
-                    <button type="button" class="dsh-btn xs ghost dsh-todo-hover-op" data-action="carry-edit-open" data-id="${esc(c.id)}" title="编辑待办">改</button>
-                    <button type="button" class="dsh-btn xs ghost dsh-todo-hover-op" data-action="carry-delete" data-id="${esc(c.id)}" title="删除待办">删</button>
+                    <button type="button" class="dsh-btn xs ghost dsh-todo-hover-op" data-action="carry-edit-open" data-id="${esc(c.id)}" data-tip="编辑待办">改</button>
+                    <button type="button" class="dsh-btn xs ghost dsh-todo-hover-op" data-action="carry-delete" data-id="${esc(c.id)}" data-tip="删除待办">删</button>
                     ${isRunning ? `
-                      <button type="button" class="dsh-btn xs ghost dsh-todo-hover-op" data-action="carry-start" data-id="${esc(c.id)}" ${state.launchingKey ? 'disabled' : ''} title="重新发起新对话">${state.launchingKey === `carry:${c.id}` ? '创建中…' : '重开'}</button>
-                      <button type="button" class="dsh-btn xs soft" data-action="open-conv" data-id="${esc(link.cid)}" title="跳转到已发起的对话">查看对话</button>
+                      <button type="button" class="dsh-btn xs ghost dsh-todo-hover-op" data-action="carry-start" data-id="${esc(c.id)}" ${state.launchingKey ? 'disabled' : ''} data-tip="重新发起新对话">${state.launchingKey === `carry:${c.id}` ? '创建中…' : '重开'}</button>
+                      <button type="button" class="dsh-btn xs soft" data-action="open-conv" data-id="${esc(link.cid)}" data-tip="跳转到已发起的对话">查看对话</button>
                     ` : `
                       <button type="button" class="dsh-btn xs soft" data-action="carry-start" data-id="${esc(c.id)}" ${state.launchingKey ? 'disabled' : ''}>${state.launchingKey === `carry:${c.id}` ? '创建中…' : (isArchived ? '重新开始' : '开始')}</button>
                     `}
@@ -1006,7 +1007,7 @@
               ${state.showDoneTodos ? `
                 ${doneInbox.map((t) => `
                   <div class="dsh-todo-row done">
-                    <button type="button" class="dsh-todo-chk on" role="checkbox" aria-checked="true" data-action="inbox-todo-toggle" data-id="${esc(t.uid)}" title="取消完成"><svg viewBox="0 0 12 12"><polyline points="2.2 6.2 4.8 8.8 9.8 3.2"/></svg></button>
+                    <button type="button" class="dsh-todo-chk on" role="checkbox" aria-checked="true" data-action="inbox-todo-toggle" data-id="${esc(t.uid)}" data-tip="取消完成"><svg viewBox="0 0 12 12"><polyline points="2.2 6.2 4.8 8.8 9.8 3.2"/></svg></button>
                     <div class="dsh-carry-text">
                       <div><span class="dsh-tag neutral" style="margin-right:5px;">收件箱</span>${esc(t.title)}</div>
                       <div class="dsh-carry-meta">${esc(t.context)}</div>
@@ -1015,11 +1016,11 @@
                 `).join('')}
                 ${visibleDoneCarries.map((c) => `
                   <div class="dsh-todo-row done">
-                    <button type="button" class="dsh-todo-chk on" role="checkbox" aria-checked="true" data-action="carry-toggle" data-id="${esc(c.id)}" title="取消完成"><svg viewBox="0 0 12 12"><polyline points="2.2 6.2 4.8 8.8 9.8 3.2"/></svg></button>
+                    <button type="button" class="dsh-todo-chk on" role="checkbox" aria-checked="true" data-action="carry-toggle" data-id="${esc(c.id)}" data-tip="取消完成"><svg viewBox="0 0 12 12"><polyline points="2.2 6.2 4.8 8.8 9.8 3.2"/></svg></button>
                     <div class="dsh-carry-text">
                       <div>${esc(c.title)}</div>
                     </div>
-                    <button type="button" class="dsh-btn xs ghost dsh-todo-hover-op" data-action="carry-delete" data-id="${esc(c.id)}" title="删除待办">删</button>
+                    <button type="button" class="dsh-btn xs ghost dsh-todo-hover-op" data-action="carry-delete" data-id="${esc(c.id)}" data-tip="删除待办">删</button>
                   </div>
                 `).join('')}
                 ${hiddenDoneCount > 0 ? `<button type="button" class="dsh-fold-toggle" data-action="toggle-all-done-carries"><span>展开其余 ${hiddenDoneCount} 条已完成</span><span>▾</span></button>` : (state.showAllDoneCarries && doneCarries.length > 6 ? `<button type="button" class="dsh-fold-toggle" data-action="toggle-all-done-carries"><span>收起已完成</span><span>▴</span></button>` : '')}
@@ -1049,8 +1050,8 @@
                   </div>
                   <div class="dsh-action-group" style="flex:none;">
                     ${isRunning ? `
-                      <button type="button" class="dsh-btn xs ghost dsh-row-hover-op" data-action="handoff-start" data-idx="${origIdx}" ${state.launchingKey ? 'disabled' : ''} title="重新发起新对话">${state.launchingKey === `handoff:${origIdx}` ? '创建中…' : '重开'}</button>
-                      <button type="button" class="dsh-btn xs soft" data-action="open-conv" data-id="${esc(link.cid)}" title="跳转到已发起的对话">查看对话</button>
+                      <button type="button" class="dsh-btn xs ghost dsh-row-hover-op" data-action="handoff-start" data-idx="${origIdx}" ${state.launchingKey ? 'disabled' : ''} data-tip="重新发起新对话">${state.launchingKey === `handoff:${origIdx}` ? '创建中…' : '重开'}</button>
+                      <button type="button" class="dsh-btn xs soft" data-action="open-conv" data-id="${esc(link.cid)}" data-tip="跳转到已发起的对话">查看对话</button>
                     ` : `
                       <button type="button" class="dsh-btn xs soft" data-action="handoff-start" data-idx="${origIdx}" ${state.launchingKey ? 'disabled' : ''}>${state.launchingKey === `handoff:${origIdx}` ? '创建中…' : (isArchived ? '重新继续' : '继续')}</button>
                     `}
@@ -1064,7 +1065,7 @@
 
           ${routines.length > 0 ? `
             <div class="dsh-strip">
-              <span>左侧栏有 ${routines.length} 条系统早晚盘对话可归档清理</span>
+              <span>左侧栏有 ${routines.length} 条系统开工与收工对话可归档清理</span>
               <div class="dsh-action-group" style="flex:none;">
                 ${state.confirmingAction === 'consolidate-routines'
                   ? `<button type="button" class="dsh-btn xs danger" data-action="consolidate-routines-confirm">确认归档 (${routines.length})</button><button type="button" class="dsh-btn xs ghost" data-action="confirm-cancel">取消</button>`
@@ -1157,6 +1158,7 @@
         ` : ''}
         <div class="dsh-scroll" data-scroll-key="insights">
           ${state.insightsLoading && !ins ? '<div class="dsh-empty">正在扫描本机历史会话并提炼洞察…</div>' : (!ins ? '<div class="dsh-empty">点击上方周期标签即可生成会话洞察与系统迭代建议。</div>' : `
+            ${!ins.used_llm ? '<small class="dsh-time">本地统计模式 · 登录 agy CLI 可解锁 AI 深度建议</small>' : ''}
             <div class="dsh-kpi-grid">
               <div class="dsh-kpi"><span class="dsh-kpi-val acc">${st.work_sessions ?? 0}</span><span class="dsh-kpi-lbl">业务会话</span></div>
               <div class="dsh-kpi"><span class="dsh-kpi-val">${st.avg_turns ?? 0}</span><span class="dsh-kpi-lbl">平均轮次</span></div>
@@ -1278,14 +1280,14 @@
               <div class="dsh-session-title-row">
                 ${state.selectMode ? `<span class="dsh-circle-chk${checked ? ' on' : ''}" aria-hidden="true"><svg viewBox="0 0 12 12"><polyline points="2.2 6.2 4.8 8.8 9.8 3.2"/></svg></span>` : ''}
                 <span class="dsh-dot${s.run_state === 'RUN_STATE_RUNNING' ? ' running' : ''}"></span>
-                <span class="dsh-session-title" title="${esc(s.title)}">${esc(s.title)}</span>
+                <span class="dsh-session-title" data-tip="${esc(s.title)}">${esc(s.title)}</span>
               </div>
               <div class="dsh-action-group" style="flex:none;">
-                ${state.selectMode ? '' : `<button type="button" class="dsh-btn xs soft dsh-card-jump" data-action="open-conv" data-id="${esc(s.id)}" title="直接跳转到该对话">直达</button>`}
+                ${state.selectMode ? '' : `<button type="button" class="dsh-btn xs soft dsh-card-jump" data-action="open-conv" data-id="${esc(s.id)}" data-tip="直接跳转到该对话">直达</button>`}
                 <span class="dsh-time">${esc(relTime(s.update_time || s.create_time))}</span>
                 ${state.selectMode ? '' : `
                   <div class="dsh-menu-wrap">
-                    <button type="button" class="dsh-btn xs ghost" data-action="card-menu-toggle" data-id="${esc(s.id)}" title="更多任务操作">⋯</button>
+                    <button type="button" class="dsh-btn xs ghost" data-action="card-menu-toggle" data-id="${esc(s.id)}" data-tip="更多任务操作">⋯</button>
                     ${menuOpen ? `
                       <div class="dsh-card-menu${state.openCardMenuUp ? ' up' : ''}">
                         <button type="button" class="dsh-menu-opt" data-action="open-conv" data-id="${esc(s.id)}"><span>跳转对话</span></button>
@@ -1308,7 +1310,7 @@
             </div>
             ${hasSubmeta ? `
               <div class="dsh-session-submeta">
-                ${s.is_routine ? '<span class="dsh-tag neutral">早晚盘</span>' : ''}
+                ${s.is_routine ? '<span class="dsh-tag neutral">开工与收工</span>' : ''}
                 ${s.project_label ? `<span class="dsh-tag">${esc(s.project_label)}</span>` : ''}
               </div>
             ` : ''}
@@ -1340,7 +1342,7 @@
           </div>
           <input class="dsh-search" type="search" placeholder="搜标题、项目或走向…" value="${esc(state.sessionQuery)}" data-input="session-search" />
           ${state.sessionFilter !== 'archived' ? `
-            <button type="button" class="dsh-btn xs soft${state.batchRenaming ? ' is-busy' : ''}" data-action="batch-auto-rename-ask" ${state.batchRenaming || state.autoRenamingId ? 'disabled' : ''} title="按当前话题走向一键重命名今日未置顶会话（自动跳过未变动会话）">${state.batchRenaming ? `重命名中 ${clamp(Math.round(state.renameProg.percent || 8), 6, 100)}%` : '重命名今日'}</button>
+            <button type="button" class="dsh-btn xs soft${state.batchRenaming ? ' is-busy' : ''}" data-action="batch-auto-rename-ask" ${state.batchRenaming || state.autoRenamingId ? 'disabled' : ''} data-tip="按当前话题走向一键重命名今日未置顶会话（自动跳过未变动会话）">${state.batchRenaming ? `重命名中 ${clamp(Math.round(state.renameProg.percent || 8), 6, 100)}%` : '重命名今日'}</button>
           ` : ''}
         </div>
 
@@ -1428,7 +1430,7 @@
       if (state.pinWidget.collapsed) {
         return `
           <aside class="dsh-pin-widget collapsed" data-pin-widget data-pin-drag style="left:${pos.x}px;top:${pos.y}px;">
-            <button type="button" class="dsh-pin-orb-btn" data-action="pin-collapse" title="点击展开思维行囊（按住可拖动）" aria-label="展开思维行囊">
+            <button type="button" class="dsh-pin-orb-btn" data-action="pin-collapse" data-tip="点击展开思维行囊（按住可拖动）" aria-label="展开思维行囊">
               ${BACKPACK_SVG}
               ${activeNotes.length > 0 ? `<span class="dsh-pack-count">${activeNotes.length}</span>` : ''}
             </button>
@@ -1439,15 +1441,15 @@
         <aside class="dsh-pin-widget" data-pin-widget style="left:${pos.x}px;top:${pos.y}px;">
           <div class="dsh-pin-head" data-pin-drag>
             <div class="dsh-pin-title">
-              <button type="button" class="dsh-pin-pack-btn" data-action="pin-collapse" title="点击收起为圆形小背包" aria-label="收起思维行囊">
+              <button type="button" class="dsh-pin-pack-btn" data-action="pin-collapse" data-tip="点击收起为圆形小背包" aria-label="收起思维行囊">
                 ${BACKPACK_SVG}
               </button>
               <span>思维行囊</span>
               <span class="dsh-pill-count">${activeNotes.length}</span>
             </div>
             <div class="dsh-action-group">
-              <button type="button" class="dsh-btn xs ghost" data-action="pin-open-main" title="打开任务管理">任务</button>
-              <button type="button" class="dsh-btn xs ghost" data-action="toggle-pin-widget" title="取消钉在最前">✕</button>
+              <button type="button" class="dsh-btn xs ghost" data-action="pin-open-main" data-tip="打开任务管理">任务</button>
+              <button type="button" class="dsh-btn xs ghost" data-action="toggle-pin-widget" data-tip="取消钉在最前">✕</button>
             </div>
           </div>
           <div class="dsh-pin-body">
@@ -1527,7 +1529,7 @@
                 <div class="dsh-action-group">
                   <button type="button" class="dsh-btn xs ghost" data-action="note-edit-open" data-id="${esc(n.id)}">编辑</button>
                   <div class="dsh-menu-wrap">
-                    <button type="button" class="dsh-btn xs ghost" data-action="note-menu-toggle" data-id="${esc(n.id)}" title="更多便签操作">⋯</button>
+                    <button type="button" class="dsh-btn xs ghost" data-action="note-menu-toggle" data-id="${esc(n.id)}" data-tip="更多便签操作">⋯</button>
                     ${noteMenuOpen ? `
                       <div class="dsh-card-menu compact${state.openCardMenuUp ? ' up' : ''}">
                         <button type="button" class="dsh-menu-opt" data-action="note-copy" data-id="${esc(n.id)}"><span>复制</span></button>
@@ -1638,9 +1640,9 @@
         ? `left:${g.x}px;top:${g.y}px;width:${g.w}px;height:auto;max-height:${g.maxH}px;min-height:${g.minAutoH}px;`
         : `left:${g.x}px;top:${g.y}px;width:${g.w}px;height:${g.h}px;max-height:${g.maxH}px;`;
 
-      root.innerHTML = `
+      window.HarnessUI.renderInto(root, `
         <div class="h-root h-glass h-glass--shell h-panel dsh-shell" data-palette="${resolvedPalette}" data-shell ${g.autoHeight ? 'data-auto-height="1"' : ''} ${state.open ? '' : 'hidden'} style="${shellSizeStyle}" role="dialog" aria-label="任务管理">
-          <header class="h-panel__bar dsh-header" data-drag title="按住拖动位置，双击恢复侧栏吸附">
+          <header class="h-panel__bar dsh-header" data-drag data-tip="按住拖动位置，双击恢复侧栏吸附">
             <div class="h-panel__id dsh-brand">
               <span class="h-mark"><i class="h-i" data-i="board" data-s="16"></i></span>
               <div>
@@ -1650,7 +1652,7 @@
             </div>
             <div class="h-panel__acts dsh-header-actions">
               <div class="dsh-menu-wrap">
-                <button type="button" class="h-ibtn ${state.skinMenuOpen ? 'is-on' : ''}" aria-expanded="${state.skinMenuOpen}" data-action="toggle-skin" title="外观主题" aria-label="外观主题"><i class="h-i" data-i="palette" data-s="17"></i></button>
+                <button type="button" class="h-ibtn ${state.skinMenuOpen ? 'is-on' : ''}" aria-expanded="${state.skinMenuOpen}" data-action="toggle-skin" data-tip="外观主题" aria-label="外观主题"><i class="h-i" data-i="palette" data-s="17"></i></button>
                 ${state.skinMenuOpen ? `
                   <div class="h-menu h-glass h-glass--pop dsh-pop-menu" style="min-width:252px;">
                     <div class="dsh-menu-skin" style="display:flex;flex-direction:column;align-items:stretch;gap:0;padding:4px 6px;">
@@ -1666,7 +1668,7 @@
                 ` : ''}
               </div>
               <div class="dsh-menu-wrap">
-                <button type="button" class="h-ibtn ${state.settingsOpen ? 'is-on' : ''}" aria-expanded="${state.settingsOpen}" data-action="toggle-settings" title="设置与操作" aria-label="设置与操作"><i class="h-i" data-i="gear" data-s="18"></i></button>
+                <button type="button" class="h-ibtn ${state.settingsOpen ? 'is-on' : ''}" aria-expanded="${state.settingsOpen}" data-action="toggle-settings" data-tip="设置与操作" aria-label="设置与操作"><i class="h-i" data-i="gear" data-s="18"></i></button>
                 ${state.settingsOpen ? `
                   <div class="h-menu h-glass h-glass--pop dsh-pop-menu" style="min-width:168px;">
                     <button type="button" class="h-menu__item" data-action="refresh"><span>${state.loading ? '正在刷新…' : '刷新任务数据'}</span></button>
@@ -1674,17 +1676,17 @@
                 ` : ''}
               </div>
               ${window.__praiseMe?.renderButtonHtml?.('daily-session-hub', { className: 'h-ibtn' }) || `
-                <button type="button" class="h-ibtn" data-action="open-praise-me" title="超级小熊" aria-label="超级小熊">
+                <button type="button" class="h-ibtn" data-action="open-praise-me" data-tip="超级小熊" aria-label="超级小熊">
                   <i class="h-i" data-i="bear" data-s="18"></i>
                 </button>
               `}
               ${window.__mindPack?.renderButtonHtml?.({ className: 'h-ibtn' }) || `
-                <button type="button" class="h-ibtn" data-action="open-mind-pack" title="思维行囊" aria-label="思维行囊">
+                <button type="button" class="h-ibtn" data-action="open-mind-pack" data-tip="思维行囊" aria-label="思维行囊">
                   <i class="h-i" data-i="pack" data-s="18"></i>
                   <span class="h-n" data-mp-badge${activeNotesCount > 0 ? '' : ' hidden'}>${esc(activeNotesCount)}</span>
                 </button>
               `}
-              ${!standalone ? '<button type="button" class="h-ibtn h-ibtn--ghost" data-action="close-panel" title="关闭" aria-label="关闭"><i class="h-i" data-i="x" data-s="18"></i></button>' : ''}
+              ${!standalone ? '<button type="button" class="h-ibtn h-ibtn--ghost" data-action="close-panel" data-tip="关闭" aria-label="关闭"><i class="h-i" data-i="x" data-s="18"></i></button>' : ''}
             </div>
           </header>
 
@@ -1704,7 +1706,7 @@
           <div class="dsh-rz dsh-rz-s" data-resize="s"></div>
           <span class="h-panel__grip dsh-rz dsh-rz-se" data-resize="se" aria-hidden="true"></span>
         </div>
-      `;
+      `);
 
       applySkin();
       if (window.HarnessUI?.mountHelpers) {
@@ -1888,7 +1890,7 @@
         if (isOpen) {
           const curVal = kind === 'main' ? state.noteDraftTag : (kind === 'edit' ? state.editNoteTag : state.pinDraftTag);
           const pickAct = kind === 'main' ? 'tag-pick' : (kind === 'edit' ? 'edit-tag-pick' : 'pin-tag-pick');
-          drop.innerHTML = renderTagDropItemsHtml(curVal, pickAct);
+          window.HarnessUI.renderInto(drop, renderTagDropItemsHtml(curVal, pickAct));
           drop.removeAttribute('hidden');
         } else {
           drop.setAttribute('hidden', '');
@@ -1900,7 +1902,7 @@
       const listEl = root.querySelector('[data-scroll-key="left"]');
       if (!listEl) return;
       const prevScroll = listEl.scrollTop;
-      listEl.innerHTML = renderSessionCardsHtml();
+      window.HarnessUI.renderInto(listEl, renderSessionCardsHtml());
       listEl.scrollTop = prevScroll;
       bindSessionCardLongPress();
     }
@@ -1909,7 +1911,7 @@
       const listEl = root.querySelector('[data-scroll-key="right"]');
       if (!listEl) return;
       const prevScroll = listEl.scrollTop;
-      listEl.innerHTML = renderNoteCardsHtml();
+      window.HarnessUI.renderInto(listEl, renderNoteCardsHtml());
       listEl.scrollTop = prevScroll;
     }
 
@@ -2032,14 +2034,14 @@
           state.briefLoading = true;
           state.briefLoadingMode = mode;
           render();
-          showToast(mode === 'close' ? '正在采集晚盘数据（约 15 秒）…' : '正在采集早盘数据（约 15 秒）…');
+          showToast(mode === 'close' ? '正在采集傍晚收工数据（约 15 秒）…' : '正在采集晨间开工数据（约 15 秒）…');
           const res = await rpc('today_collect', { mode });
           state.briefLoading = false;
           state.briefLoadingMode = '';
           if (res?.ok) {
             state.todayBrief = res;
             if (Array.isArray(res.carryovers)) state.carryovers = res.carryovers;
-            showToast(`采集完成，已刷新「${mode === 'close' ? '晚盘' : '早盘'}」概览`);
+            showToast(`采集完成，已刷新「${mode === 'close' ? '傍晚收工' : '晨间开工'}」概览`);
           } else {
             showToast(res?.collect?.stderr || res?.error || '采集失败，请检查日志');
           }
@@ -2079,10 +2081,10 @@
           state.confirmingAction = '';
           const routines = state.sessions.filter((s) => s.is_routine && !s.archived);
           if (!routines.length) { render(); return; }
-          showToast(`正在收束并归档 ${routines.length} 个早晚盘会话…`);
+          showToast(`正在收束并归档 ${routines.length} 个开工与收工会话…`);
           const res = await rpc('consolidate_routines', { conversation_ids: routines.map((s) => s.id) });
           if (res?.ok) {
-            showToast(`已收束并归档 ${res.archived_count || 0} 个早晚盘会话`);
+            showToast(`已收束并归档 ${res.archived_count || 0} 个开工与收工会话`);
             await Promise.all([refreshSessions(), refreshCarryovers()]);
           } else {
             showToast(res?.error || '收束归档失败');

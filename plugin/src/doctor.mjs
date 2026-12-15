@@ -212,14 +212,19 @@ export async function runDoctor(opts = {}) {
   const geminiPluginsDir = path.join(os.homedir(), '.gemini', 'config', 'plugins');
   const geminiExists = fs.existsSync(path.join(os.homedir(), '.gemini'));
   const studioInstalled = fs.existsSync(path.join(geminiPluginsDir, 'harness-studio'));
-  const agyCli = cmdVersion('agy', ['--version']);
+  const agyInstalled = [path.join(os.homedir(), '.local', 'bin'), ...(env.PATH || '').split(path.delimiter)]
+    .some((dir) => {
+      if (!dir) return false;
+      const bin = path.join(dir, platform === 'win32' ? 'agy.exe' : 'agy');
+      try { fs.accessSync(bin, fs.constants.X_OK); return fs.statSync(bin).isFile(); } catch { return false; }
+    });
   checks.push({
     id: 'antigravity_home',
     title: 'Antigravity 本地配置目录',
     status: geminiExists ? 'pass' : 'warn',
     weight: 15,
     detail: geminiExists
-      ? `已发现 ~/.gemini（套件挂载状态：${studioInstalled ? '已挂载' : '未挂载'}，agy CLI：${agyCli.ok ? agyCli.output : '未安装'}）`
+      ? `已发现 ~/.gemini（套件挂载状态：${studioInstalled ? '已挂载' : '未挂载'}，agy CLI：${agyInstalled ? '已安装' : '未安装'}）`
       : '未发现 ~/.gemini 目录（请先启动一次 Antigravity 客户端）',
     fix: geminiExists ? '' : '请先安装并打开一次 Antigravity 桌面端，再重新运行 ./install.sh',
   });

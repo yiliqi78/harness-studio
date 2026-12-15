@@ -178,11 +178,11 @@
     const root = document.createElement('div');
     root.className = 'h-root pm-root';
     root.setAttribute('data-palette', state.palette);
-    root.innerHTML = `
+    window.HarnessUI.renderInto(root, `
       <div class="h-root h-glass h-glass--shell h-panel pm-shell" data-palette="${state.palette}" hidden role="dialog" aria-label="超级小熊">
-        <header class="h-panel__bar pm-dragbar" data-drag title="按住可拖动位置">
+        <header class="h-panel__bar pm-dragbar" data-drag data-tip="按住可拖动位置">
           <div class="h-panel__id pm-brand-wrap">
-            <button type="button" class="h-mark h-mark--plain pm-avatar-hero" data-action="boing-hero" title="戳一下超级小熊" aria-label="超级小熊">${makeSesameAvatarSvg('hero')}</button>
+            <button type="button" class="h-mark h-mark--plain pm-avatar-hero" data-action="boing-hero" data-tip="戳一下超级小熊" aria-label="超级小熊">${makeSesameAvatarSvg('hero')}</button>
             <div class="pm-brand-text">
               <div class="pm-title-row">
                 <span class="h-panel__title">超级小熊</span>
@@ -196,13 +196,13 @@
               <button type="button" class="is-on" data-super-tab="branches">各插件记录</button>
               <button type="button" data-super-tab="loop">周期复盘</button>
             </div>
-            <button type="button" class="h-btn h-btn--soft h-btn--sm" data-action="harvest" data-el="harvest-btn" title="检查刚刚完成的会话并同步最新记录">更新记录</button>
-            <button type="button" class="h-btn h-btn--ink h-btn--sm" data-action="dispatch-pm-overview" data-el="pm-head-btn" hidden title="把全量汇总发给 Harness 产品经理开启新会话">发给产品经理评估 ↗</button>
+            <button type="button" class="h-btn h-btn--soft h-btn--sm" data-action="harvest" data-el="harvest-btn" data-tip="检查刚刚完成的会话并同步最新记录">更新记录</button>
+            <button type="button" class="h-btn h-btn--ink h-btn--sm" data-action="dispatch-pm-overview" data-el="pm-head-btn" hidden data-tip="把全量汇总发给 Harness 产品经理开启新会话">发给产品经理评估 ↗</button>
             <div class="pm-pop-wrap">
-              <button type="button" class="h-ibtn h-ibtn--sm" data-action="palette-toggle" data-el="palette-btn" title="外观主题" aria-label="外观主题" aria-expanded="false"><i class="h-i" data-i="palette" data-s="14"></i></button>
+              <button type="button" class="h-ibtn h-ibtn--sm" data-action="palette-toggle" data-el="palette-btn" data-tip="外观主题" aria-label="外观主题" aria-expanded="false"><i class="h-i" data-i="palette" data-s="14"></i></button>
               <div class="h-menu h-glass h-glass--pop pm-palette-menu" data-el="palette-menu" hidden role="menu"></div>
             </div>
-            <button type="button" class="h-ibtn h-ibtn--sm" data-action="close" title="关闭（Esc）" aria-label="关闭"><i class="h-i" data-i="x" data-s="14"></i></button>
+            <button type="button" class="h-ibtn h-ibtn--sm" data-action="close" data-tip="关闭（Esc）" aria-label="关闭"><i class="h-i" data-i="x" data-s="14"></i></button>
           </div>
         </header>
 
@@ -247,7 +247,7 @@
         <div class="h-panel__grip" data-rz="se"></div>
       </div>
       <div class="pm-toast-wrap" data-el="toast-wrap" hidden><div class="h-toast" data-el="toast"></div></div>
-    `;
+    `);
     mount.appendChild(root);
     mountDesignHelpers(root);
 
@@ -281,11 +281,11 @@
       if (window.HarnessThemeBus && typeof window.HarnessThemeBus.renderModuleSkinPicker === 'function') {
         paletteMenuEl.style.minWidth = '244px';
         paletteMenuEl.style.padding = '10px';
-        paletteMenuEl.innerHTML = window.HarnessThemeBus.renderModuleSkinPicker(MODULE_ID, state.skinDrop);
+        window.HarnessUI.renderInto(paletteMenuEl, window.HarnessThemeBus.renderModuleSkinPicker(MODULE_ID, state.skinDrop));
         mountDesignHelpers(paletteMenuEl);
         return;
       }
-      paletteMenuEl.innerHTML = `
+      window.HarnessUI.renderInto(paletteMenuEl, `
         <div class="h-menu__cap">界面皮肤</div>
         ${PALETTE_OPTIONS.map((opt) => {
           const on = state.palettePref === opt.id;
@@ -296,7 +296,7 @@
             </button>
           `;
         }).join('')}
-      `;
+      `);
       mountDesignHelpers(paletteMenuEl);
     }
 
@@ -480,7 +480,7 @@
             `).join('')
           : `<div class="pm-meta pm-meta-pad">还没有生成过周期复盘</div>`;
 
-        asideEl.innerHTML = `
+        window.HarnessUI.renderInto(asideEl, `
           <div class="pm-loop-summary">
             <span>共 <b>${totEntries}</b> 条</span>
             ${pendingAll > 0 ? `<span class="pm-loop-pending">待整理 ${pendingAll}</span>` : ''}
@@ -490,7 +490,7 @@
           </button>
           <div class="pm-aside-label">历史复盘（${reports.length}）</div>
           <div class="pm-loop-list">${listHtml}</div>
-        `;
+        `);
         return;
       }
 
@@ -500,7 +500,7 @@
       const itemsHtml = SUPER_BRANCHES.map((item) => {
         const cnt = ovMap.get(item.plugin_id)?.entry_count ?? (state.counts?.by_plugin?.[item.plugin_id]?.all || 0);
         return `
-          <button type="button" class="pm-rail-item${state.branchFilter === item.plugin_id ? ' is-on' : ''}" data-branch="${esc(item.plugin_id)}" title="${esc(item.name)}（${cnt} 条记录）" aria-label="${esc(item.name)}">
+          <button type="button" class="pm-rail-item${state.branchFilter === item.plugin_id ? ' is-on' : ''}" data-branch="${esc(item.plugin_id)}" data-tip="${esc(item.name)}（${cnt} 条记录）" aria-label="${esc(item.name)}">
             <span class="pm-rail-icon">${makePluginIconSvg(item.plugin_id)}</span>
             <span class="pm-rail-label">${esc(item.shortName)}</span>
             ${cnt > 0 ? `<span class="pm-rail-count">${cnt}</span>` : ''}
@@ -508,17 +508,17 @@
         `;
       }).join('');
 
-      asideEl.innerHTML = `
+      window.HarnessUI.renderInto(asideEl, `
         <nav class="pm-rail-list" aria-label="按插件切换">
           ${itemsHtml}
           <hr class="h-sep pm-rail-sep" />
-          <button type="button" class="pm-rail-item${state.branchFilter === 'all' ? ' is-on' : ''}" data-branch="all" title="全部插件（${totEntries} 条记录）" aria-label="全部插件">
+          <button type="button" class="pm-rail-item${state.branchFilter === 'all' ? ' is-on' : ''}" data-branch="all" data-tip="全部插件（${totEntries} 条记录）" aria-label="全部插件">
             <span class="pm-rail-icon">${makePluginIconSvg('all')}</span>
             <span class="pm-rail-label">全部</span>
             ${totEntries > 0 ? `<span class="pm-rail-count">${totEntries}</span>` : ''}
           </button>
         </nav>
-      `;
+      `);
       mountDesignHelpers(asideEl);
     }
 
@@ -632,14 +632,14 @@
       }
 
       if (isSuper && state.superTab === 'loop') {
-        bodyEl.innerHTML = renderLoopMain();
+        window.HarnessUI.renderInto(bodyEl, renderLoopMain());
         mountDesignHelpers(bodyEl);
         return;
       }
 
       const list = state.entries || [];
       if (state.loading && list.length === 0) {
-        bodyEl.innerHTML = `<div class="pm-empty-wrap"><p class="pm-empty-desc">超级小熊正在翻记录本…</p></div>`;
+        window.HarnessUI.renderInto(bodyEl, `<div class="pm-empty-wrap"><p class="pm-empty-desc">超级小熊正在翻记录本…</p></div>`);
         return;
       }
 
@@ -647,14 +647,14 @@
         const curName = isSuper
           ? (SUPER_BRANCHES.find((b) => b.plugin_id === state.branchFilter)?.name || '全部插件')
           : (state.pluginMeta?.name || '当前插件');
-        bodyEl.innerHTML = `
+        window.HarnessUI.renderInto(bodyEl, `
           <div class="pm-empty-wrap">
             <div class="pm-empty-avatar">${makeSesameAvatarSvg('empty')}</div>
             <p class="pm-empty-title">${esc(curName)}这段时间还没有新记录</p>
             <p class="pm-empty-desc">用户在${esc(curName)}里发起任务并完成后，我会自动把成果整理到这里。</p>
             <button type="button" class="h-btn h-btn--soft" data-action="harvest-discover">拉取近 3 天记录</button>
           </div>
-        `;
+        `);
         return;
       }
 
@@ -695,7 +695,7 @@
         `;
       }).join('');
 
-      bodyEl.innerHTML = `<div class="h-timeline">${itemsHtml}</div>`;
+      window.HarnessUI.renderInto(bodyEl, `<div class="h-timeline">${itemsHtml}</div>`);
       mountDesignHelpers(bodyEl);
     }
 

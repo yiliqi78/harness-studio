@@ -200,3 +200,13 @@ button.h-badge { border: 0; height: 24px; padding: 0 var(--s-3); font-family: in
 /* ── 选中条：多选的时候浮在底部，放已选数量和批量动作。配 .h-glass.h-glass--bar ── */
 .h-selbar { display: flex; align-items: center; gap: var(--s-3); width: fit-content; max-width: 100%; margin: 0 auto; padding: var(--s-2) var(--s-2) var(--s-2) var(--s-5); border-radius: var(--r-pill); font-size: var(--fs-sm); }
 .h-selbar > b { font-weight: 600; margin-right: var(--s-2); }
+
+/* 等规范 · Shared tooltip, promoted to the top layer inside its theme scope. */
+.suite-tip {
+  position: fixed; inset: auto; margin: 0; z-index: 2147483647; pointer-events: none;
+  width: max-content; max-width: min(240px, calc(100vw - 2 * var(--s-3)));
+  max-height: calc(100dvh - 2 * var(--s-3)); box-sizing: border-box; overflow: hidden;
+  padding: var(--s-2) var(--s-4); border: 0; border-radius: var(--r-sm);
+  font-size: var(--fs-sm); line-height: var(--lh-body); white-space: normal;
+  overflow-wrap: anywhere; text-wrap: pretty;
+}

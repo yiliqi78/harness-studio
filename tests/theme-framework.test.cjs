@@ -273,6 +273,7 @@ test('工程红线：全仓库 0 处原生 <select>、宿主注入 0 处 innerHT
   // 1. 0 处原生 <select>
   const uiFiles = [
     ...walkFiles(path.join(repoRoot, 'plugin'), ['.js', '.html']),
+    ...walkFiles(path.join(repoRoot, 'shared'), ['.js', '.html']),
     ...walkFiles(path.join(repoRoot, 'modules'), ['.js', '.html']),
   ];
   const selectHits = [];
@@ -283,11 +284,11 @@ test('工程红线：全仓库 0 处原生 <select>、宿主注入 0 处 innerHT
   assert.deepEqual(selectHits, [], `发现禁用原生 <select>: ${selectHits.join(', ')}`);
 
   // 2. 宿主脚本 0 处 innerHTML（Trusted Types 红线）
-  const hostScripts = [
-    path.join(repoRoot, 'modules/harness-theme/plugin/src/client.js'),
-    path.join(repoRoot, 'modules/harness-theme/plugin/src/engines/archive-engine.js'),
-    path.join(repoRoot, 'modules/harness-theme/plugin/src/engines/mochi-engine.js'),
-  ];
+  const hostScripts = uiFiles.filter((file) => file.endsWith('.js') && (
+    file.includes(path.join('plugin', 'src') + path.sep) ||
+    file.endsWith(path.join('ui', 'core.js')) ||
+    file.startsWith(path.join(repoRoot, 'shared') + path.sep)
+  ));
   for (const f of hostScripts) {
     const src = fs.readFileSync(f, 'utf8');
     // 剔除行内与块注释后再校验
@@ -436,6 +437,7 @@ must_hit = [
     "/shared/themes/archive/tokens.css",
     "/shared/themes/mochi/tokens.css",
     "/shared/runtime/theme-bus.js",
+    "/shared/runtime/ui-kit.js",
     "/shared/runtime/layout-manager.js",
     "/design/tokens.css",
     "/design/icons.js",
@@ -457,4 +459,53 @@ print("PY_STATIC_OK")
 `;
   const out = execFileSync('python3', ['-c', pyScript], { encoding: 'utf8' });
   assert.ok(out.includes('PY_STATIC_OK'));
+});
+
+test('引导仅列已有本地目录，解码 URI、去重并优先推荐有规则和角色库的项目', async (t) => {
+  const { existingWorkspace, projectFolders } = await import('../plugin/src/config.mjs');
+  const { pathToFileURL } = require('node:url');
+  const home = mkTmpDir();
+  t.after(() => fs.rmSync(home, { recursive: true, force: true }));
+  t.mock.method(os, 'homedir', () => home);
+  const projects = path.join(home, '.gemini', 'config', 'projects');
+  const dir = path.join(home, 'demo folder');
+  fs.mkdirSync(projects, { recursive: true });
+  fs.mkdirSync(path.join(dir, '06_Agents'), { recursive: true });
+  fs.writeFileSync(path.join(dir, 'AGENTS.md'), '');
+  fs.writeFileSync(path.join(projects, 'broken.json'), '{');
+  fs.writeFileSync(path.join(projects, 'folders.json'), JSON.stringify({
+    projectResources: { resources: [
+      { folderUri: projects }, { folderUri: 'https://example.invalid' },
+      { folderUri: path.join(home, 'missing') },
+      { gitFolder: { folderUri: pathToFileURL(dir).href } }, { folderUri: dir },
+    ] },
+  }));
+  assert.deepEqual(projectFolders(), [
+    { dir: fs.realpathSync(dir), markers: ['AGENTS.md', '06_Agents/'] },
+    { dir: fs.realpathSync(projects), markers: [] },
+  ]);
+  assert.throws(() => existingWorkspace('relative'));
+  assert.throws(() => existingWorkspace(path.join(dir, 'AGENTS.md')));
+});
+
+test('Node 后台未登录只查状态，已登录才传提示词，两个步骤均禁用浏览器', { skip: process.platform === 'win32' }, async (t) => {
+  const { startQuietConversation } = await import('../shared/runtime/quiet-agy.mjs');
+  const home = mkTmpDir();
+  t.after(() => fs.rmSync(home, { recursive: true, force: true }));
+  const bin = path.join(home, '.local', 'bin', 'agy');
+  fs.mkdirSync(path.dirname(bin), { recursive: true });
+  fs.writeFileSync(bin, `#!/bin/sh
+echo "$1 $2 $BROWSER $NO_BROWSER" >> "$HOME/calls"
+if [ "$1" = login ]; then test -f "$HOME/ready"; exit $?; fi
+echo '{"conversation_id":"demo"}'
+`, { mode: 0o700 });
+  const previous = process.env.HOME;
+  process.env.HOME = home;
+  t.after(() => { if (previous === undefined) delete process.env.HOME; else process.env.HOME = previous; });
+  assert.equal(await startQuietConversation('test'), '');
+  fs.writeFileSync(path.join(home, 'ready'), '');
+  assert.equal(await startQuietConversation('test'), 'demo');
+  assert.deepEqual(fs.readFileSync(path.join(home, 'calls'), 'utf8').trim().split('\n'), [
+    'login --status false 1', 'login --status false 1', '--output-format json false 1',
+  ]);
 });

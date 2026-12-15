@@ -269,7 +269,8 @@
       skillQuery: '',
       // 渐进披露折叠状态
       showPassedHealth: false,
-      showSkippedHealth: false,
+      showSkippedHealth: true,
+      switchingWorkspace: false,
       showLoopRuns: false,
       showReleases: false,
       // 筛选条件
@@ -444,7 +445,7 @@
       const isOpen = state.openMenuKey === key;
       return `
         <div class="hc-more-wrap">
-          <button class="h-ibtn h-ibtn--ghost h-ibtn--sm" data-menu-toggle="${esc(key)}" title="更多操作" aria-label="更多操作">
+          <button class="h-ibtn h-ibtn--ghost h-ibtn--sm" data-menu-toggle="${esc(key)}" data-tip="更多操作" aria-label="更多操作">
             <i class="h-i" data-i="more" data-s="16"></i>
           </button>
           ${isOpen ? `
@@ -549,6 +550,20 @@
       const healthTone = h.score >= 85 ? 'var(--tone-jade)' : (h.score >= 70 ? 'var(--tone-amber)' : 'var(--tone-rose)');
 
       return `
+        <section class="h-group">
+          <div class="h-row">
+            <div class="h-row__main">
+              <div class="h-row__title">个人主工作区</div>
+              <div class="h-row__sub hc-workspace">${esc(d.workspaceDir)}</div>
+            </div>
+            <button class="h-btn h-btn--soft h-btn--sm" data-act="workspace-edit" data-tip="更换全局规则、记忆与角色库所在的文件夹">切换主工作区</button>
+          </div>
+          ${state.switchingWorkspace ? `<div class="h-row">
+            <input class="h-input" id="hc-workspace" aria-label="已有工作区路径" value="${esc(d.workspaceDir)}" />
+            <button class="h-btn h-btn--ghost" data-act="workspace-edit">取消</button>
+            <button class="h-btn h-btn--ink" data-act="workspace-save">确认切换</button>
+          </div>` : ''}
+        </section>
         <section class="h-grid h-grid--2">
           <button class="h-card h-card--stack h-card--link hc-home-card" data-open-view="xray">
             <div class="h-card__head">
@@ -632,7 +647,7 @@
               <span class="h-kpi__num">${b.counts.testing}<small>条待新窗实测</small></span>
             </div>
             <div class="hc-home-foot">
-              <div class="h-bar" title="已关闭 ${b.counts.closed} / 待实测 ${b.counts.testing} / 待处理 ${b.counts.pending}">
+              <div class="h-bar" data-tip="已关闭 ${b.counts.closed} / 待实测 ${b.counts.testing} / 待处理 ${b.counts.pending}">
                 <i style="--v:${pctClosed}%;--c:var(--success)"></i>
                 <i style="--v:${pctTesting}%;--c:var(--info)"></i>
                 <i style="--v:${pctPending}%;--c:var(--warning)"></i>
@@ -657,14 +672,14 @@
 
       const subhead = `
         <div class="h-subhead">
-          <button class="h-ibtn" data-open-view="home" aria-label="返回" title="返回"><i class="h-i" data-i="arrow-l" data-s="18"></i></button>
+          <button class="h-ibtn" data-open-view="home" aria-label="返回" data-tip="返回"><i class="h-i" data-i="arrow-l" data-s="18"></i></button>
           <h2 class="h-subhead__title">${state.xraySub === 'samples' ? '上下文透视' : '测试观察池'}</h2>
           <span class="h-subhead__desc">${state.xraySub === 'samples' ? `近期 ${recent.length} · 系统推荐 ${recommended.length}` : `共 ${sugCnt} 条方向`}</span>
           <div class="h-subhead__acts">
             ${state.xraySub === 'samples'
-              ? `<button class="h-btn h-btn--soft h-btn--sm" data-act="xray-refresh" title="重新扫描本机对话日志"><i class="h-i" data-i="sync" data-s="14"></i>刷新列表</button>`
-              : `<button class="h-btn h-btn--ghost h-btn--sm" data-act="loop-view-digest" title="查看浓缩 Markdown 摘要"><i class="h-i" data-i="file" data-s="14"></i>看摘要</button>
-                 <button class="h-btn h-btn--ink h-btn--sm" data-act="loop-open-new" title="记录一条新的测试提纯卡片"><i class="h-i" data-i="plus" data-s="14"></i>记新测试</button>`
+              ? `<button class="h-btn h-btn--soft h-btn--sm" data-act="xray-refresh" data-tip="重新扫描本机对话日志"><i class="h-i" data-i="sync" data-s="14"></i>刷新列表</button>`
+              : `<button class="h-btn h-btn--ghost h-btn--sm" data-act="loop-view-digest" data-tip="查看浓缩 Markdown 摘要"><i class="h-i" data-i="file" data-s="14"></i>看摘要</button>
+                 <button class="h-btn h-btn--ink h-btn--sm" data-act="loop-open-new" data-tip="记录一条新的测试提纯卡片"><i class="h-i" data-i="plus" data-s="14"></i>记新测试</button>`
             }
           </div>
         </div>
@@ -687,7 +702,7 @@
           <div class="h-card h-card--stack">
             <div class="hc-xray-launch">
               <input id="hc-xray-custom-input" class="h-input" placeholder="输入一句话，发起带上下文透视块的隔离测试对话…" value="${esc(state.xrayCustomPrompt)}" />
-              <button class="h-btn h-btn--ink" data-act="xray-launch-custom" title="新建隔离测试对话并附带透视块">发测试会话</button>
+              <button class="h-btn h-btn--ink" data-act="xray-launch-custom" data-tip="新建隔离测试对话并附带透视块">发测试会话</button>
             </div>
             <div class="hc-dim">点每张卡片右侧展开图标，在流式对话大窗口里细看每轮加载的规则与上下文。</div>
           </div>
@@ -696,7 +711,7 @@
             ${items.length ? items.map((s) => `
               <article class="h-card hc-xray-compact">
                 <div class="hc-xray-compact-main">
-                  <div class="hc-xray-compact-title" title="${esc(s.title)}">
+                  <div class="hc-xray-compact-title" data-tip="${esc(s.title)}">
                     ${s.code ? `<span class="h-id">${esc(s.code)}</span>` : ''}
                     <span class="hc-ellipsis">${esc(s.title)}</span>
                   </div>
@@ -706,7 +721,7 @@
                   </div>
                 </div>
                 <div class="hc-xray-compact-acts">
-                  <button class="h-ibtn h-ibtn--sm" data-act="xray-open-board" data-sid="${esc(s.session_id)}" aria-label="全屏透视" title="在全屏流式透视窗口打开详情">
+                  <button class="h-ibtn h-ibtn--sm" data-act="xray-open-board" data-sid="${esc(s.session_id)}" aria-label="全屏透视" data-tip="在全屏流式透视窗口打开详情">
                     <i class="h-i" data-i="expand" data-s="14"></i>
                   </button>
                   ${renderMoreMenu(`xray-${s.session_id}`, [
@@ -754,7 +769,7 @@
             ].map(([k, lbl]) => `<button class="h-chip ${state.loopStatusFilter === k ? 'is-on' : ''}" data-loop-status="${k}">${lbl}</button>`).join('')}
             <button class="h-chip ${state.loopMinCount === 3 ? 'is-on' : ''}" data-act="loop-toggle-min" data-min="3">高频 ≥3 <em>${c.high_confidence || 0}</em></button>
           </div>
-          <button class="h-btn h-btn--ghost h-btn--sm" data-act="loop-chat-review" title="带着沉淀摘要开新对话集中评估">开对话评估</button>
+          <button class="h-btn h-btn--ghost h-btn--sm" data-act="loop-chat-review" data-tip="带着沉淀摘要开新对话集中评估">开对话评估</button>
         </div>
 
         <div class="h-grid h-grid--2">
@@ -817,13 +832,13 @@
     function renderHealthView(health, ops) {
       const subhead = `
         <div class="h-subhead">
-          <button class="h-ibtn" data-open-view="home" aria-label="返回" title="返回"><i class="h-i" data-i="arrow-l" data-s="18"></i></button>
+          <button class="h-ibtn" data-open-view="home" aria-label="返回" data-tip="返回"><i class="h-i" data-i="arrow-l" data-s="18"></i></button>
           <h2 class="h-subhead__title">${state.healthSub === 'check' ? '健康体检' : '后台服务与脚本'}</h2>
           <span class="h-subhead__desc">${state.healthSub === 'check' ? `${health.score} / 100 分` : `${ops.services.length} 项服务 · ${ops.scripts.length} 个脚本`}</span>
           <div class="h-subhead__acts">
             ${state.healthSub === 'check'
-              ? `<button class="h-btn h-btn--soft h-btn--sm" data-act="chat-health" title="带着异常项开启新对话分析">开对话分析</button>
-                 <button class="h-btn h-btn--ink h-btn--sm" data-act="run-health" title="立即重新跑 12 项体检并保存走势点"><i class="h-i" data-i="pulse" data-s="14"></i>重新体检</button>`
+              ? `<button class="h-btn h-btn--soft h-btn--sm" data-act="chat-health" data-tip="带着异常项开启新对话分析">开对话分析</button>
+                 <button class="h-btn h-btn--ink h-btn--sm" data-act="run-health" data-tip="立即重新跑 12 项体检并保存走势点"><i class="h-i" data-i="pulse" data-s="14"></i>重新体检</button>`
               : ''
             }
           </div>
@@ -850,7 +865,7 @@
           ${toolbar}
           <div class="h-grid h-grid--2">
             <article class="h-card h-card--stack">
-              <div class="h-card__head">
+              <div class="h-card__head hc-score">
                 <h3 class="h-card__title">综合得分 ${health.score} / 100</h3>
                 <span class="h-badge ${health.score >= 85 ? 'h-badge--success' : (health.score >= 70 ? 'h-badge--warning' : 'h-badge--danger')}">通过 ${health.counts.pass} · 警告 ${health.counts.warn} · 异常 ${health.counts.fail}${skipCount ? ` · 跳过 ${skipCount}` : ''}</span>
               </div>
@@ -890,7 +905,7 @@
                     <p class="h-card__desc">${esc(it.detail)}</p>
                     <div class="h-card__foot">
                       ${linked
-                        ? `<button class="h-btn h-btn--soft h-btn--sm" data-act="goto-board-issue" data-issue-status="${esc(linked.status)}" title="${esc(linked.title)}">已转 ${esc(linked.code)}（${esc(linked.status)}）</button>`
+                        ? `<button class="h-btn h-btn--soft h-btn--sm" data-act="goto-board-issue" data-issue-status="${esc(linked.status)}" data-tip="${esc(linked.title)}">已转 ${esc(linked.code)}（${esc(linked.status)}）</button>`
                         : `<button class="h-btn h-btn--ink h-btn--sm" data-act="health-to-issue" data-name="${esc(it.name)}" data-reading="${esc(it.reading)}" data-target="${esc(it.target)}">转为需求</button>`}
                     </div>
                   </article>
@@ -1008,13 +1023,13 @@
     function renderFilesView(modules) {
       const subhead = `
         <div class="h-subhead">
-          <button class="h-ibtn" data-open-view="home" aria-label="返回" title="返回"><i class="h-i" data-i="arrow-l" data-s="18"></i></button>
+          <button class="h-ibtn" data-open-view="home" aria-label="返回" data-tip="返回"><i class="h-i" data-i="arrow-l" data-s="18"></i></button>
           <h2 class="h-subhead__title">${state.filesSub === 'docs' ? '规则与记忆文档' : 'Skill 管理'}</h2>
           <span class="h-subhead__desc">${state.filesSub === 'docs' ? '点「查看原文」支持排版预览与原地编辑' : `共 ${modules.summary.skills} 个技能`}</span>
           <div class="h-subhead__acts">
             ${state.filesSub === 'skills' ? `
-              <button class="h-btn h-btn--soft h-btn--sm" data-act="skills-chat-audit" title="带着当前 Skill 洞察开新对话做整理与精简">开对话治理</button>
-              <button class="h-btn h-btn--soft h-btn--sm" data-act="skills-refresh" title="重新扫描技能目录与本机调用日志"><i class="h-i" data-i="sync" data-s="14"></i>刷新</button>
+              <button class="h-btn h-btn--soft h-btn--sm" data-act="skills-chat-audit" data-tip="带着当前 Skill 洞察开新对话做整理与精简">开对话治理</button>
+              <button class="h-btn h-btn--soft h-btn--sm" data-act="skills-refresh" data-tip="重新扫描技能目录与本机调用日志"><i class="h-i" data-i="sync" data-s="14"></i>刷新</button>
             ` : ''}
           </div>
         </div>
@@ -1338,7 +1353,7 @@
                 const target = (sd.skills || []).find((x) => x.name === t.name);
                 const pct = Math.max(8, Math.round((t.calls * 100) / maxCalls));
                 return `
-                  <button class="hc-sk-top-row" ${target ? `data-act="preview-file" data-path="${esc(target.primary_path)}"` : ''} title="点击查看与编辑该技能正文">
+                  <button class="hc-sk-top-row" ${target ? `data-act="preview-file" data-path="${esc(target.primary_path)}"` : ''} data-tip="点击查看与编辑该技能正文">
                     <div class="hc-sk-top-meta">
                       <span class="hc-sk-top-name">${esc(t.name)}</span>
                       <span class="hc-sk-top-num">${t.calls} 次 · ${t.session_count} 场 · ${esc(t.last_called_at)}</span>
@@ -1371,7 +1386,7 @@
               ['shared', '跨端共用', sum.shared || 0, '多个目录通过快捷方式共用同一份源文件'],
               ['heavy', '大体积', sum.heavy || 0, '正文 ≥12 KB，触发时会占较多上下文窗口'],
               ['optimize', '优化建议', sum.optimize || 0, '自动筛出的重复安装、大体积与失效快捷方式'],
-            ].map(([k, lbl, cnt, tip]) => `<button class="h-chip ${state.skillsFilter === k ? 'is-on' : ''}" data-sk-filter="${k}" title="${esc(tip)}">${lbl} <em>${cnt}</em></button>`).join('')}
+            ].map(([k, lbl, cnt, tip]) => `<button class="h-chip ${state.skillsFilter === k ? 'is-on' : ''}" data-sk-filter="${k}" data-tip="${esc(tip)}">${lbl} <em>${cnt}</em></button>`).join('')}
           </div>
         </article>
 
@@ -1392,7 +1407,7 @@
                       ? `<span class="h-badge h-badge--info">调用 ${s.calls} 次</span>`
                       : `<span class="h-badge">暂无调用</span>`}
                   </div>
-                  <p class="hc-sk-desc" title="${esc(s.description)}">${esc(s.description)}</p>
+                  <p class="hc-sk-desc" data-tip="${esc(s.description)}">${esc(s.description)}</p>
                   ${s.advice && (state.skillsFilter === 'duplicated' || state.skillsFilter === 'heavy')
                     ? `<div class="hc-sk-advice"><strong>优化建议：</strong>${esc(s.advice)}</div>`
                     : ''}
@@ -1419,7 +1434,7 @@
     function renderBoardView(board) {
       const subhead = `
         <div class="h-subhead">
-          <button class="h-ibtn" data-open-view="home" aria-label="返回" title="返回"><i class="h-i" data-i="arrow-l" data-s="18"></i></button>
+          <button class="h-ibtn" data-open-view="home" aria-label="返回" data-tip="返回"><i class="h-i" data-i="arrow-l" data-s="18"></i></button>
           <h2 class="h-subhead__title">${state.boardSub === 'issues' ? '迭代需求' : '灵感池'}</h2>
           <span class="h-subhead__desc">共 ${state.boardSub === 'issues' ? board.counts.total : board.counts.ideas} 条</span>
           <div class="h-subhead__acts">
@@ -1611,7 +1626,7 @@
                           </div>
                           <div class="hc-sub-text">${esc(it.reading)}</div>
                         </div>
-                        <button class="h-btn h-btn--ghost h-btn--sm" data-act="goto-board-issue" data-issue-status="${esc(it.linkedIssue.status)}" title="${esc(it.linkedIssue.title)}">已转 ${esc(it.linkedIssue.code)}</button>
+                        <button class="h-btn h-btn--ghost h-btn--sm" data-act="goto-board-issue" data-issue-status="${esc(it.linkedIssue.status)}" data-tip="${esc(it.linkedIssue.title)}">已转 ${esc(it.linkedIssue.code)}</button>
                       </div>
                     `).join('')}
                   </div>
@@ -1843,11 +1858,11 @@
         ? `h-root h-panel hc-shell standalone ${state.open ? 'open' : ''}`
         : `h-root h-glass h-glass--shell h-panel hc-shell popover ${state.open ? 'open' : ''}`;
 
-      root.innerHTML = `
+      window.HarnessUI.renderInto(root, `
         <div class="${shellClass}" data-palette="${esc(state.palette)}">
-          <header class="h-panel__bar hc-topbar" data-hc-drag title="${standalone ? '' : '拖动移动窗口，双击恢复默认位置与尺寸'}">
+          <header class="h-panel__bar hc-topbar" data-hc-drag data-tip="${standalone ? '' : '拖动移动窗口，双击恢复默认位置与尺寸'}">
             <div class="h-panel__id">
-              <button class="hc-brand-btn" data-open-view="home" title="回到总览首页">
+              <button class="hc-brand-btn" data-open-view="home" data-tip="回到总览首页">
                 <span class="h-mark"><i class="h-i" data-i="pulse" data-s="16"></i></span>
                 <div>
                   <div class="h-panel__title">系统中控</div>
@@ -1856,9 +1871,9 @@
               </button>
             </div>
             <div class="h-panel__acts">
-              ${an.total > 0 ? `<button class="h-badge h-badge--danger" data-act="open-alerts" aria-label="${an.total} 项告警" title="检测到 ${an.total} 项自检警告或架构提醒，点击查看"><i class="h-i" data-i="alert" data-s="14"></i>${an.total}</button>` : ''}
+              ${an.total > 0 ? `<button class="h-badge h-badge--danger" data-act="open-alerts" aria-label="${an.total} 项告警" data-tip="检测到 ${an.total} 项自检警告或架构提醒，点击查看"><i class="h-i" data-i="alert" data-s="14"></i>${an.total}</button>` : ''}
               <div class="hc-settings-wrap">
-                <button class="h-ibtn ${state.skinMenuOpen ? 'is-on' : ''}" data-act="toggle-skin" title="外观主题" aria-label="外观主题" aria-expanded="${state.skinMenuOpen}"><i class="h-i" data-i="palette" data-s="17"></i></button>
+                <button class="h-ibtn ${state.skinMenuOpen ? 'is-on' : ''}" data-act="toggle-skin" data-tip="外观主题" aria-label="外观主题" aria-expanded="${state.skinMenuOpen}"><i class="h-i" data-i="palette" data-s="17"></i></button>
                 ${state.skinMenuOpen ? `
                   <div class="h-glass h-glass--pop hc-settings-pop" role="dialog" aria-label="外观主题" style="min-width:252px;">
                     ${window.HarnessThemeBus && typeof window.HarnessThemeBus.renderModuleSkinPicker === 'function'
@@ -1873,16 +1888,16 @@
                 ` : ''}
               </div>
               <div class="hc-settings-wrap">
-                <button class="h-ibtn ${state.settingsOpen ? 'is-on' : ''}" data-act="toggle-settings" title="设置与操作" aria-label="设置与操作" aria-expanded="${state.settingsOpen}"><i class="h-i" data-i="gear" data-s="18"></i></button>
+                <button class="h-ibtn ${state.settingsOpen ? 'is-on' : ''}" data-act="toggle-settings" data-tip="设置与操作" aria-label="设置与操作" aria-expanded="${state.settingsOpen}"><i class="h-i" data-i="gear" data-s="18"></i></button>
                 ${state.settingsOpen ? `
                   <div class="h-glass h-glass--pop hc-settings-pop" role="dialog" aria-label="设置与操作" style="min-width:176px;">
-                    <button class="h-btn h-btn--soft h-btn--sm hc-full-btn" data-act="refresh-all" title="重新扫描本机状态"><i class="h-i" data-i="sync" data-s="14"></i>${state.loading ? '正在刷新…' : '刷新本机状态'}</button>
+                    <button class="h-btn h-btn--soft h-btn--sm hc-full-btn" data-act="refresh-all" data-tip="重新扫描本机状态"><i class="h-i" data-i="sync" data-s="14"></i>${state.loading ? '正在刷新…' : '刷新本机状态'}</button>
                   </div>
                 ` : ''}
               </div>
               ${window.__praiseMe?.renderButtonHtml?.('system-control', { className: 'h-ibtn', extraAttr: 'data-act="open-praise-me"' }) || ''}
               ${window.__mindPack?.renderButtonHtml?.({ className: 'h-ibtn', extraAttr: 'data-act="open-mind-pack"' }) || ''}
-              ${!standalone ? `<button class="h-ibtn h-ibtn--ghost" data-act="close-pop" aria-label="关闭" title="关闭"><i class="h-i" data-i="x" data-s="18"></i></button>` : ''}
+              ${!standalone ? `<button class="h-ibtn h-ibtn--ghost" data-act="close-pop" aria-label="关闭" data-tip="关闭"><i class="h-i" data-i="x" data-s="18"></i></button>` : ''}
             </div>
           </header>
           <div class="h-panel__body hc-body">
@@ -1892,7 +1907,7 @@
           ${state.toast ? `<div class="hc-toast-wrap"><div class="h-toast">${esc(state.toast)}</div></div>` : ''}
           ${!standalone ? '<div class="hc-rz hc-rz-e" data-hc-rz="e"></div><div class="hc-rz hc-rz-s" data-hc-rz="s"></div><div class="hc-rz hc-rz-se" data-hc-rz="se" aria-hidden="true"><span class="h-panel__grip"></span></div>' : ''}
         </div>
-      `;
+      `);
 
       applyThemeAttributes();
       // 挂载规范图标、活件、柔光动效与纯 DOM 下拉框
@@ -2047,6 +2062,22 @@
       if (act === 'close-modal-bg') {
         if (state.modal && state.modal.submitting) return;
         if (e.target === btn) { state.modal = null; render(); }
+        return;
+      }
+      if (act === 'workspace-edit') {
+        state.switchingWorkspace = !state.switchingWorkspace;
+        render();
+        root.querySelector('#hc-workspace')?.select();
+        return;
+      }
+      if (act === 'workspace-save') {
+        const workspaceDir = root.querySelector('#hc-workspace').value.trim();
+        const result = await rpc('switch_workspace', { workspaceDir });
+        if (!result?.ok) { showToast(result?.error || '切换失败'); return; }
+        state.switchingWorkspace = false;
+        state.skillsData = null;
+        await loadSnapshot(false);
+        if (state.data?.workspaceDir === result.workspaceDir) showToast('已切换主工作区');
         return;
       }
       if (act === 'refresh-all') { await loadSnapshot(false); showToast('已刷新全部数据'); return; }

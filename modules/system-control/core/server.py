@@ -38,6 +38,7 @@ from context_xray import (
 )
 from health import run_health_check
 from inspector import preview_file, save_file, scan_modules
+import paths
 from paths import API_INFO_PATH, DATA_DIR, DEFAULT_PORT, UI_DIR
 from scripts_mgr import (
     list_scripts_and_services,
@@ -154,11 +155,19 @@ class HarnessControlServer:
                     return {}
                 raw = self.rfile.read(length)
                 try:
-                    return json.loads(raw.decode("utf-8"))
+                    value = json.loads(raw.decode("utf-8"))
+                    return value if isinstance(value, dict) else {}
                 except Exception:
                     return {}
 
             def do_GET(self) -> None:
+                try:
+                    with paths.workspace_snapshot():
+                        self._handle_get()
+                except ValueError as exc:
+                    self._send_json({"ok": False, "error": str(exc)}, 400)
+
+            def _handle_get(self) -> None:
                 parsed = urlparse(self.path)
                 qs = parse_qs(parsed.query)
                 path = parsed.path
@@ -191,6 +200,7 @@ class HarnessControlServer:
                     x_list = xray_list_sessions()
                     return self._send_json({
                         "ok": True,
+                        "workspaceDir": str(paths.workspace()),
                         "board": load_board_data(),
                         "health": run_health_check(save_snapshot=save),
                         "modules": scan_modules(),
@@ -256,6 +266,13 @@ class HarnessControlServer:
                 return self._send_json({"ok": False, "error": f"未知接口：{path}"}, 404)
 
             def do_POST(self) -> None:
+                try:
+                    with paths.workspace_snapshot():
+                        self._handle_post()
+                except ValueError as exc:
+                    self._send_json({"ok": False, "error": str(exc)}, 400)
+
+            def _handle_post(self) -> None:
                 parsed = urlparse(self.path)
                 qs = parse_qs(parsed.query)
                 path = parsed.path
@@ -265,6 +282,8 @@ class HarnessControlServer:
                 body = self._read_body()
                 if path == "/api/theme":
                     return self._send_json({"ok": True, "theme": theme_store.apply_theme_patch(body, default_module_id="system-control")})
+                if path == "/api/workspace":
+                    return self._send_json(paths.switch_workspace(body.get("workspaceDir")))
                 if path == "/api/file/save":
                     return self._send_json(save_file(str(body.get("path") or ""), str(body.get("content") or "")))
                 if path == "/api/skills/remove":

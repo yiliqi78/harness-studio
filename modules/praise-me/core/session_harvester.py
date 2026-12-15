@@ -7,10 +7,15 @@ import hashlib
 import json
 import re
 import shutil
-import subprocess
+import sys
 import time
 from pathlib import Path
 from typing import Any
+
+_RUNTIME = str(Path(__file__).resolve().parents[3] / "shared" / "runtime")
+if _RUNTIME not in sys.path:
+    sys.path.insert(0, _RUNTIME)
+import quiet_agy
 
 import praise_store
 
@@ -239,7 +244,7 @@ def _run_agy_prompt(prompt: str, model: str = "gemini-4-neon-low") -> dict[str, 
     if not Path(agy_bin).exists():
         return None
     try:
-        proc = subprocess.run(
+        proc = quiet_agy.run(
             [
                 agy_bin,
                 "--model",
@@ -252,9 +257,6 @@ def _run_agy_prompt(prompt: str, model: str = "gemini-4-neon-low") -> dict[str, 
                 "-p",
                 prompt,
             ],
-            stdin=subprocess.DEVNULL,
-            capture_output=True,
-            text=True,
             timeout=34,
         )
         if proc.returncode == 0 and proc.stdout:

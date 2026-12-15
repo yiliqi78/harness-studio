@@ -158,7 +158,7 @@
     const lightbox = doc.createElement('div');
     lightbox.className = 'h-root lightbox';
     lightbox.hidden = true;
-    lightbox.innerHTML = '<img alt="" />';
+    window.HarnessUI.renderInto(lightbox, '<img alt="" />');
     root.append(pop, lightbox);
     const $ = (sel, el = pop) => el.querySelector(sel);
     const $$ = (sel, el = pop) => [...el.querySelectorAll(sel)];
@@ -217,7 +217,7 @@
         if (!src) return;
         data.avatars[key] = src;
         $$(`[data-av="${cssEsc(key)}"]`).forEach((el) => {
-          if (el.classList.contains('brand')) { el.innerHTML = `<img src="${esc(src)}" alt="" />`; el.removeAttribute('data-av'); return; }
+          if (el.classList.contains('brand')) { window.HarnessUI.renderInto(el, `<img src="${esc(src)}" alt="" />`); el.removeAttribute('data-av'); return; }
           const img = doc.createElement('img');
           img.className = el.className.replace(/\bfb\b/, '').trim();
           img.alt = ''; img.src = src;
@@ -304,7 +304,7 @@
       data.xn = res.assistant_avatar || data.xn;
       if (res.kinds && JSON.stringify(res.kinds) !== JSON.stringify(data.kinds || null)) {
         data.kinds = res.kinds;
-        const bar = $('.filters'); if (bar) bar.innerHTML = filtersHtml();
+        const bar = $('.filters'); if (bar) window.HarnessUI.renderInto(bar, filtersHtml());
       }
       if (res.profile) { data.profile = res.profile; NAMES.a = AN(); NAMES.o = ON(); }
       setCounts(res.counts);
@@ -361,7 +361,7 @@
       const count = t.unread
         ? `<span class="row-count n">${t.unread}</span>`
         : isDoc(t) && t.total > 1 ? `<span class="row-count m">${t.total} ${t.kind === 'feed' ? '条' : '封'}</span>` : '<span class="row-count"></span>';
-      return `<button class="row k-${t.kind}${t.id === state.tid && state.view === 'inbox' ? ' sel' : ''}${t.unread ? ' unread' : ''}" data-id="${esc(t.id)}" title="${esc(r.name)}" type="button">
+      return `<button class="row k-${t.kind}${t.id === state.tid && state.view === 'inbox' ? ' sel' : ''}${t.unread ? ' unread' : ''}" data-id="${esc(t.id)}" data-tip="${esc(r.name)}" type="button">
         <span class="row-av">${threadAv(t)}</span>
         <span class="row-name">${esc(r.name)}</span>
         <time>${relTime(t.last_ts)}</time>
@@ -378,7 +378,7 @@
     }
     function todayHtml() {
       const n = openTodoCount();
-      return `<button class="today${state.view === 'home' ? ' sel' : ''}" data-do="home" title="今天" type="button">
+      return `<button class="today${state.view === 'home' ? ' sel' : ''}" data-do="home" data-tip="今天" type="button">
         <span class="row-av">${XN()}</span>
         <span class="row-name">今天</span>
         <span class="row-prev">${n ? `${AN()}待办` : '待办都处理完了'} · 简报</span>
@@ -428,7 +428,7 @@
       const cover = t.cover ? `<img class="todo-thumb wait" ${mediaSrc(t.cover.key) ? `src="${esc(mediaSrc(t.cover.key))}"` : ''} ${mediaAttrs(t.cover.key, t.cover)} alt="" />` : '';
       return `<div class="todo${t.done ? ' done' : ''}" data-todo="${esc(t.uid)}">
         <span class="todo-no">${pad(t.no)}</span>
-        <button class="todo-check" aria-pressed="${t.done}" title="${t.done ? '改回未完成' : '标为完成'}" type="button">${TICK}</button>
+        <button class="todo-check" aria-pressed="${t.done}" data-tip="${t.done ? '改回未完成' : '标为完成'}" type="button">${TICK}</button>
         <button class="todo-body" data-jump="${esc(t.uid)}" data-tid="${esc(t.thread_id)}" data-peek="todo" type="button">
           <span class="todo-ask">${esc(t.ask)}</span>
           <span class="todo-ctx">${av(t.sender.avatar, t.sender.name)}<span class="todo-ctx-t">${esc(t.ctx)}</span></span>
@@ -446,7 +446,7 @@
       ? `<button class="done-btn" data-do="todo:done" aria-expanded="${state.showDone}" type="button">${state.showDone ? '收起已完成' : `已完成 ${m.done.length} 件`}</button>` : '');
     function replyHtml(m, x) {
       const d = new Date(x.ts * 1000);
-      return `<button class="rp" data-jump="${esc(x.uid)}" data-tid="${esc(x.thread_id)}" title="回到原消息" type="button">
+      return `<button class="rp" data-jump="${esc(x.uid)}" data-tid="${esc(x.thread_id)}" data-tip="回到原消息" type="button">
         <time>${m.today ? hhmm(x.ts) : `${d.getMonth() + 1}/${d.getDate()} ${hhmm(x.ts)}`}</time>
         <span class="rp-who">${av(x.sender.avatar, x.sender.name)}<b>${esc(x.sender.name)}</b><i>${esc(x.thread_title)}</i></span>
         <span class="rp-q">${esc(x.original)}</span>
@@ -486,7 +486,7 @@
         const target = k.items.find((t) => !t.done) || first;
         const label = k.items.length > 1 ? `${first.no}–${last.no}` : `${first.no}`;
         const tip = k.items.length > 1 ? `${hhmm(first.ts)} 到 ${hhmm(last.ts)} 记下 ${k.items.length} 件待办` : `${hhmm(first.ts)} ${first.ask}`;
-        return `<button class="mk${k.items.length > 1 ? ' grp' : ''}${k.items.every((t) => t.done) ? ' done' : ''}" style="--x:${k.x.toFixed(2)}%" data-jump="${esc(target.uid)}" data-tid="${esc(target.thread_id)}" title="${esc(tip)}" type="button"><b>${label}</b></button>`;
+        return `<button class="mk${k.items.length > 1 ? ' grp' : ''}${k.items.every((t) => t.done) ? ' done' : ''}" style="--x:${k.x.toFixed(2)}%" data-jump="${esc(target.uid)}" data-tid="${esc(target.thread_id)}" data-tip="${esc(tip)}" type="button"><b>${label}</b></button>`;
       }).join('');
       const span = b.end_min - b.start_min;
       const step = span > 14 * 60 ? 240 : 180;
@@ -506,9 +506,9 @@
     const refreshSkinSlots = () => {
       if (!win.HarnessThemeBus || typeof win.HarnessThemeBus.renderModuleSkinPicker !== 'function') return;
       const html = win.HarnessThemeBus.renderModuleSkinPicker(MODULE_ID, state.skinDrop);
-      $$('[data-hskin-slot]').forEach((slot) => { slot.innerHTML = html; });
+      $$('[data-hskin-slot]').forEach((slot) => { window.HarnessUI.renderInto(slot, html); });
       if (menuEl) {
-        menuEl.querySelectorAll('[data-hskin-slot]').forEach((slot) => { slot.innerHTML = html; });
+        menuEl.querySelectorAll('[data-hskin-slot]').forEach((slot) => { window.HarnessUI.renderInto(slot, html); });
       }
     };
     const tail = (m) => (m.unread ? `还有 ${m.unread} 条没读` : '消息都看过了');
@@ -535,16 +535,16 @@
     function topActions() {
       const praise = win.__praiseMe?.renderButtonHtml?.('tiny-inbox', {
         className: 'h-ibtn', extraAttr: 'data-do="praise:me"',
-      }) || '<button class="h-ibtn" data-do="praise:me" type="button" title="超级小熊" aria-label="超级小熊"><i class="h-i" data-i="bear" data-s="18"></i></button>';
+      }) || '<button class="h-ibtn" data-do="praise:me" type="button" data-tip="超级小熊" aria-label="超级小熊"><i class="h-i" data-i="bear" data-s="18"></i></button>';
       const pack = win.__mindPack?.renderButtonHtml?.({
         className: 'h-ibtn', extraAttr: 'data-do="mind:pack"',
-      }) || '<button class="h-ibtn" data-do="mind:pack" type="button" title="思维行囊" aria-label="思维行囊"><i class="h-i" data-i="pack" data-s="18"></i></button>';
+      }) || '<button class="h-ibtn" data-do="mind:pack" type="button" data-tip="思维行囊" aria-label="思维行囊"><i class="h-i" data-i="pack" data-s="18"></i></button>';
       const closeBtn = mode === 'popover'
-        ? '<button class="h-ibtn h-ibtn--ghost" data-do="pop:close" type="button" title="关闭" aria-label="关闭"><i class="h-i" data-i="x" data-s="18"></i></button>'
+        ? '<button class="h-ibtn h-ibtn--ghost" data-do="pop:close" type="button" data-tip="关闭" aria-label="关闭"><i class="h-i" data-i="x" data-s="18"></i></button>'
         : '';
       return `<div class="top-actions">
-        <button class="h-ibtn" data-menu="skin" type="button" title="外观主题" aria-label="外观主题" aria-expanded="${!!menuEl?.classList.contains('skin-menu')}"><i class="h-i" data-i="palette" data-s="18"></i></button>
-        <button class="h-ibtn" data-menu="inbox" type="button" title="设置与规则" aria-label="设置" aria-expanded="${!!menuEl?.classList.contains('inbox-menu')}"><i class="h-i" data-i="gear" data-s="18"></i></button>
+        <button class="h-ibtn" data-menu="skin" type="button" data-tip="外观主题" aria-label="外观主题" aria-expanded="${!!menuEl?.classList.contains('skin-menu')}"><i class="h-i" data-i="palette" data-s="18"></i></button>
+        <button class="h-ibtn" data-menu="inbox" type="button" data-tip="设置与规则" aria-label="设置" aria-expanded="${!!menuEl?.classList.contains('inbox-menu')}"><i class="h-i" data-i="gear" data-s="18"></i></button>
         ${praise}${pack}${closeBtn}
       </div>`;
     }
@@ -582,10 +582,10 @@
     // 气泡右上角的小工具条：常用动作只放图标，「更多」点开的菜单里每一项都带文字
     function toolsHtml() {
       return `<div class="tools">
-        <button class="ibtn" data-do="m:todo" title="转待办" type="button">${icon('todo')}</button>
-        <button class="ibtn" data-do="m:session" title="针对这条开新会话" type="button">${icon('session')}</button>
-        <button class="ibtn" data-do="m:pick" title="多选，一起处理" type="button">${icon('pick')}</button>
-        <button class="ibtn" data-menu="msg" title="更多" type="button">${icon('more')}</button>
+        <button class="ibtn" data-do="m:todo" data-tip="转待办" type="button">${icon('todo')}</button>
+        <button class="ibtn" data-do="m:session" data-tip="针对这条开新会话" type="button">${icon('session')}</button>
+        <button class="ibtn" data-do="m:pick" data-tip="多选，一起处理" type="button">${icon('pick')}</button>
+        <button class="ibtn" data-menu="msg" data-tip="更多" type="button">${icon('more')}</button>
       </div>`;
     }
     function partsHtml(m) {
@@ -605,7 +605,7 @@
       if (m.todo) {
         const done = m.todoDone;
         bits.push(m.task
-          ? `<div class="note${done ? ' done' : ''}" title="${esc(m.task)}"><i></i><span><em>${done ? '待办已完成' : `${AN()}记成了待办`}</em>${esc(splitTask(m.task).ask)}</span></div>`
+          ? `<div class="note${done ? ' done' : ''}" data-tip="${esc(m.task)}"><i></i><span><em>${done ? '待办已完成' : `${AN()}记成了待办`}</em>${esc(splitTask(m.task).ask)}</span></div>`
           : `<div class="note${m.justAdded ? ' new' : ''}${done ? ' done' : ''}"><i></i><span><em>${done ? '待办已完成' : '已记入待办'}</em></span></div>`);
       }
       if (m.linked && opts.openSession) bits.push(`<button class="note link" data-do="m:open" type="button">${icon('session')}<span>已经开过会话，点这里回去</span></button>`);
@@ -672,7 +672,7 @@
       else bits.push(t.provider === t.account ? esc(t.account) : `${esc(t.provider)} · ${esc(t.account)}`, ...(t.total > 1 ? [`${t.total} 封`] : []));
       if (t.tasks) {
         const label = state.taskIdx < 0 ? `${t.tasks} 件待办` : `第 ${state.taskIdx + 1} 件${t.tasks > 1 ? '，看下一件' : ''}`;
-        bits.push(`<button class="tasks-link" data-do="tasks" title="跳到记成待办的消息" type="button"><i></i><span>${label}</span></button>`);
+        bits.push(`<button class="tasks-link" data-do="tasks" data-tip="跳到记成待办的消息" type="button"><i></i><span>${label}</span></button>`);
       }
       return bits.join('<s>·</s>');
     }
@@ -687,16 +687,16 @@
         <button class="btn pk" data-do="p:todo" type="button">${icon('todo')}转待办</button>
         <button class="btn pk" data-menu="pflow" type="button">${icon('bolt')}快捷工作流</button>
         ${n === 1 ? `<button class="btn pk" data-menu="pfix" type="button">${icon('pencil')}${AN()}处置</button>` : ''}
-        <button class="btn pk x" data-do="p:clear" title="取消多选  Esc" type="button">${icon('x')}</button>`;
+        <button class="btn pk x" data-do="p:clear" data-tip="取消多选  Esc" type="button">${icon('x')}</button>`;
     }
     const noReply = (t) => t.kind === 'feed' || (isDoc(t) && /no-?reply|notifications?@|server@/i.test(t.from_email || ''));
     function cboxHtml(t) {
       const who = t.kind === 'group'
-        ? `<button class="who" data-menu="who" title="切换发送身份" type="button">${state.who === 'xn' ? `${XN()}${AN()}` : ON()}${icon('down')}</button>` : '';
+        ? `<button class="who" data-menu="who" data-tip="切换发送身份" type="button">${state.who === 'xn' ? `${XN()}${AN()}` : ON()}${icon('down')}</button>` : '';
       const name = isDoc(t) ? t.from_name : t.title;
       return `<div class="cbox">${who}
         <textarea rows="1" placeholder="${t.with_bot ? `以${AN()}的身份回复 ${esc(name)}` : `回复 ${esc(name)}`}"></textarea>
-        <button class="send" data-do="send" title="发送  ↵" type="button">${icon('up')}</button></div>`;
+        <button class="send" data-do="send" data-tip="发送  ↵" type="button">${icon('up')}</button></div>`;
     }
     function composerHtml(t) {
       const bar = state.picked.size ? `<div class="pickbar">${pickbarInner()}</div>` : '';
@@ -712,12 +712,12 @@
       const w = (data.health || {}).watcher || {};
       const rules = prefilter().map((r, i) => `<div class="rule"><div class="rule-t"><p>${esc(r.name || r.id)}<span class="rule-act">${r.action === 'auto_todo' ? '直接记成待办' : '直接略过'}</span></p>
         <div class="chips">${(r.match_keywords || []).map((k) => `<span>${esc(k)}</span>`).join('')}</div></div>
-        <button class="ibtn" data-do="rule:del:${i}" title="删掉这条规则" type="button">${icon('x')}</button>
-        <button class="h-switch" role="switch" aria-checked="${r.enabled !== false}" data-do="rule:toggle:${i}" title="启用这条规则" type="button"></button></div>`).join('');
+        <button class="ibtn" data-do="rule:del:${i}" data-tip="删掉这条规则" type="button">${icon('x')}</button>
+        <button class="h-switch" role="switch" aria-checked="${r.enabled !== false}" data-do="rule:toggle:${i}" data-tip="启用这条规则" type="button"></button></div>`).join('');
       const fbs = data.feedback || [];
       const fixes = fbs.length
         ? fbs.map((f) => `<div class="item">${XN()}<div class="item-t"><p>${esc(f.expected)}</p><p class="item-meta">${esc(f.sender_name)}：${esc(String(f.original_text || '').slice(0, 60))}</p></div>
-          <button class="btn plain" data-do="fb:ok:${f.id}" title="规则已经改好，这条通过" type="button">已通过</button></div>`).join('')
+          <button class="btn plain" data-do="fb:ok:${f.id}" data-tip="规则已经改好，这条通过" type="button">已通过</button></div>`).join('')
         : `<p class="blank">还没有等着改规则的纠偏。哪次处置不对，在那条消息的「${AN()}处置与纠偏」里告诉它。</p>`;
       return `<div class="duty">${XN()}<div><p class="duty-t">${state.error ? '消息内核没有响应' : `${AN()}值守中`}</p>
           <p class="duty-s">今天看了 ${s.total ?? 0} 条，代回 ${s.bot_replied ?? 0} 条，记下 ${s.tasks ?? 0} 件待办${w.model ? `。模型 ${esc(w.model)}，今天第 ${(w.state || {}).turn_count || 0} 轮` : ''}。</p></div></div>
@@ -756,7 +756,7 @@
         if (a.kind === 'other') {
           return `<div class="lg"><time>${stamp(a.ts)}</time><div class="lg-t"><p class="lg-h">${tags}<b>${esc(a.title)}</b>${a.thread_title ? `<span>${esc(a.thread_title)}</span>` : ''}</p>${a.detail ? `<p class="lg-q">${esc(a.detail)}</p>` : ''}</div></div>`;
         }
-        return `<button class="lg" data-jump="${esc(a.uid)}" data-tid="${esc(a.thread_id)}" title="回到原消息" type="button"><time>${stamp(a.ts)}</time><div class="lg-t">
+        return `<button class="lg" data-jump="${esc(a.uid)}" data-tid="${esc(a.thread_id)}" data-tip="回到原消息" type="button"><time>${stamp(a.ts)}</time><div class="lg-t">
           <p class="lg-h">${tags}${av(a.sender.avatar, a.sender.name)}<b>${esc(a.sender.name)}</b><span>${esc(a.thread_title)}</span></p>
           <p class="lg-q">${esc(a.original)}</p>
           ${a.reply ? `<p class="lg-a">${XN()}<span>${esc(a.reply)}</span></p>` : ''}
@@ -901,7 +901,7 @@
       return `<section class="sec sec--first"><h3 class="sec-h">本机飞书与通道<span class="sp"></span><button class="btn plain" data-do="health:refresh" type="button">${icon('sync')}刷新检测</button><button class="btn plain" data-do="sync" type="button">${icon('sync')}立即同步</button></h3>
           ${feishuBannerHtml()}
           <div class="kvs" style="margin-top:8px;">${h ? state1('lark_ws', '飞书长连接') + state1('lark', '飞书增量补查') + state1('agently_mail', 'agent.qq 邮箱') + state1('imap_mail', '通用邮箱') : '<p class="blank">正在读取…</p>'}</div></section>
-        <section class="sec"><h3 class="sec-h">邮箱<span class="sp"></span><button class="btn plain" data-do="gmail:sync" title="开一个会话，让 agent 把 Gmail 最新邮件同步进来" type="button">${icon('sync')}同步 Gmail</button><button class="btn plain" data-do="acct:add" type="button">${icon('plus')}添加邮箱</button></h3>
+        <section class="sec"><h3 class="sec-h">邮箱<span class="sp"></span><button class="btn plain" data-do="gmail:sync" data-tip="开一个会话，让 agent 把 Gmail 最新邮件同步进来" type="button">${icon('sync')}同步 Gmail</button><button class="btn plain" data-do="acct:add" type="button">${icon('plus')}添加邮箱</button></h3>
           ${accts || (state.acct ? '' : '<p class="blank">还没有通过 IMAP 接入的邮箱。</p>')}${state.acct && !state.acct.id ? acctFormHtml(state.acct) : ''}</section>
         <section class="sec"><h3 class="sec-h">快捷工作流<span class="sp"></span><button class="btn plain" data-do="flow:add" type="button">${icon('plus')}加一个</button></h3>
           ${data.shortcuts ? flowRows : '<p class="blank">正在读取…</p>'}${state.flow && !state.flow.id ? flowFormHtml(state.flow) : ''}</section>
@@ -909,7 +909,7 @@
     }
     function moreHtml() {
       const section = inboxMenu().find((item) => item.do === `more:${state.moreTab}`);
-      return `<div class="more"><div class="topbar" data-drag><button class="h-ibtn" data-do="back" title="返回  Esc" aria-label="返回" type="button"><i class="h-i" data-i="arrow-l" data-s="18"></i></button>
+      return `<div class="more"><div class="topbar" data-drag><button class="h-ibtn" data-do="back" data-tip="返回  Esc" aria-label="返回" type="button"><i class="h-i" data-i="arrow-l" data-s="18"></i></button>
         <span class="head-name">${esc(section ? section.label : '设置')}</span><span class="sp"></span>${topActions()}</div>
         <div class="more-body" id="stream"><div>${state.moreTab === 'log' ? logHtml() : state.moreTab === 'watch' ? watchHtml() : setupHtml()}</div></div></div>`;
     }
@@ -922,8 +922,8 @@
     function shellHtml() {
       const appTitle = esc(opts.title || '收件箱');
       const head = state.searching
-        ? `<label class="search">${icon('search')}<input id="q" type="text" placeholder="搜索会话和消息" value="${esc(state.query)}" autocomplete="off" spellcheck="false" /></label><button class="ibtn" data-do="search:off" title="关闭搜索" type="button">${icon('x')}</button>`
-        : `<span class="side-title">${appTitle}</span><button class="ibtn" data-do="search:on" title="搜索  /" type="button">${icon('search')}</button>`;
+        ? `<label class="search">${icon('search')}<input id="q" type="text" placeholder="搜索会话和消息" value="${esc(state.query)}" autocomplete="off" spellcheck="false" /></label><button class="ibtn" data-do="search:off" data-tip="关闭搜索" type="button">${icon('x')}</button>`
+        : `<span class="side-title">${appTitle}</span><button class="ibtn" data-do="search:on" data-tip="搜索  /" type="button">${icon('search')}</button>`;
       const filters = filtersHtml();
       const grips = mode === 'popover' ? ['n', 's', 'e', 'w', 'ne', 'nw', 'se', 'sw'].map((d) => `<i class="rz rz-${d}" data-rz="${d}"></i>`).join('') : '';
       return `<aside class="side">
@@ -943,15 +943,15 @@
       if (sel && selSeen[key] === id) sel.classList.add('still');
       selSeen[key] = id;
     }
-    function fillList() { const el = $('#list'); if (el) { el.innerHTML = listHtml(); keepSel(el, 'list'); } }
+    function fillList() { const el = $('#list'); if (el) { window.HarnessUI.renderInto(el, listHtml()); keepSel(el, 'list'); } }
     function fillToday(bump) {
       const el = $('#today');
       if (!el) return;
-      el.innerHTML = todayHtml();
+      window.HarnessUI.renderInto(el, todayHtml());
       keepSel(el, 'today');
       const n = $('.today-n', el);
       if (bump && n) n.classList.add('bump');
-      const foot = $('#foot'); if (foot) foot.innerHTML = sideFootHtml();
+      const foot = $('#foot'); if (foot) window.HarnessUI.renderInto(foot, sideFootHtml());
       const u = unreadTotal();
       $$('[data-filter="unread"]').forEach((b) => { b.textContent = `未读${u ? ` ${u}` : ''}`; });
     }
@@ -970,10 +970,10 @@
       const td = curData();
       el.dataset.view = state.view;
       el.dataset.tid = state.tid || '';
-      if (state.view === 'home') el.innerHTML = homeHtml();
-      else if (state.view === 'more') el.innerHTML = moreHtml();
-      else if (!t) el.innerHTML = onboardingHtml();
-      else el.innerHTML = `${headHtml(t)}${td ? bodyHtml(td) : '<div class="stream" id="stream"><p class="blank center">正在取这段对话…</p></div>'}${composerHtml(t)}`;
+      if (state.view === 'home') window.HarnessUI.renderInto(el, homeHtml());
+      else if (state.view === 'more') window.HarnessUI.renderInto(el, moreHtml());
+      else if (!t) window.HarnessUI.renderInto(el, onboardingHtml());
+      else window.HarnessUI.renderInto(el, `${headHtml(t)}${td ? bodyHtml(td) : '<div class="stream" id="stream"><p class="blank center">正在取这段对话…</p></div>'}${composerHtml(t)}`);
       if (swap) { el.classList.remove('swap'); void el.offsetWidth; el.classList.add('swap'); }
       const s = streamEl();
       if (s) {
@@ -997,13 +997,13 @@
       if (!s || !td || state.view !== 'inbox') return fillMain({ keepScroll: keep });
       const top = s.scrollTop;
       const tmp = doc.createElement('div');
-      tmp.innerHTML = bodyHtml(td);
+      window.HarnessUI.renderInto(tmp, bodyHtml(td));
       const next = tmp.firstElementChild;
       s.replaceWith(next);
       if (keep) next.scrollTop = top; else if (!isDoc(td)) next.scrollTop = next.scrollHeight;
       watchScroll();
       const head = $('.head-sub'); const t = cur();
-      if (head && t) head.innerHTML = subHtml(t);
+      if (head && t) window.HarnessUI.renderInto(head, subHtml(t));
       td.messages.forEach((m) => { delete m.landing; delete m.justAdded; (m.myReplies || []).forEach((r) => { delete r.landing; }); });
       loadMedia();
       return undefined;
@@ -1049,7 +1049,7 @@
     function render() {
       closeMenu();
       applyPalette(state.palettePref); applyGeom();
-      pop.innerHTML = shellHtml();
+      window.HarnessUI.renderInto(pop, shellHtml());
       fillToday(); fillList(); fillMain();
       mountWidgets(pop);
     }
@@ -1067,7 +1067,7 @@
     function toast(text, kind = 'ok') {
       $$('.toast').forEach((el) => el.remove());
       const el = doc.createElement('div');
-      el.className = `toast ${kind}`; el.innerHTML = `${icon(kind === 'err' ? 'x' : 'check')}<span>${esc(text)}</span>`;
+      el.className = `toast ${kind}`; window.HarnessUI.renderInto(el, `${icon(kind === 'err' ? 'x' : 'check')}<span>${esc(text)}</span>`);
       pop.appendChild(el);
       setTimeout(() => el.classList.add('bye'), kind === 'err' ? 3600 : 1900);
       setTimeout(() => el.remove(), kind === 'err' ? 3900 : 2200);
@@ -1097,7 +1097,7 @@
       if (wasUnread) call('thread_ack', { id }).then((r) => { if (r.ok) setCounts(r.counts); });
       const fresh = await loadThread(id, around ? { around } : {});
       if (state.tid !== id || disposed) return true;
-      if (!fresh) { if (!had) { const s = streamEl(); if (s) s.innerHTML = '<p class="blank center">这段对话取不到了，可能已经归档。</p>'; } return false; }
+      if (!fresh) { if (!had) { const s = streamEl(); if (s) window.HarnessUI.renderInto(s, '<p class="blank center">这段对话取不到了，可能已经归档。</p>'); } return false; }
       const before = had ? JSON.stringify(data.cache.get(id).messages) : '';
       if (wasUnread) fresh.messages.forEach((m) => { m.unread = false; });
       data.cache.set(id, fresh);
@@ -1331,7 +1331,7 @@
       if (peekEl) peekEl.remove();
       peekEl = doc.createElement('div');
       peekEl.className = 'peek';
-      peekEl.innerHTML = html;
+      window.HarnessUI.renderInto(peekEl, html);
       pop.appendChild(peekEl);
       // 右边放得下就贴在条目右边，放不下看左边，再不行放到条目下方或上方
       const pr = pop.getBoundingClientRect(); const r = target.closest('.todo, .mb').getBoundingClientRect();
@@ -1384,7 +1384,7 @@
       closeMenu();
       menuEl = doc.createElement('div');
       menuEl.className = `menu ${cls}`;
-      menuEl.innerHTML = html || itemsHtml(items);
+      window.HarnessUI.renderInto(menuEl, html || itemsHtml(items));
       menuEl.ctx = ctx || {};
       place(menuEl, at, prefer);
       mountWidgets(menuEl);
@@ -1458,7 +1458,7 @@
       menuEl.className = 'menu cmdk';
       menuEl.items = items;
       menuEl.ctx = {};
-      menuEl.innerHTML = `<label class="search">${icon('search')}<input id="cmdq" type="text" placeholder="搜索动作" autocomplete="off" /></label><div class="cmdk-list">${itemsHtml(items)}</div>`;
+      window.HarnessUI.renderInto(menuEl, `<label class="search">${icon('search')}<input id="cmdq" type="text" placeholder="搜索动作" autocomplete="off" /></label><div class="cmdk-list">${itemsHtml(items)}</div>`);
       pop.appendChild(menuEl);
       const first = $('button[data-do]', menuEl); if (first) first.classList.add('on');
       $('#cmdq', menuEl).focus();
@@ -1467,7 +1467,7 @@
       const list = $('.cmdk-list', menuEl);
       const kw = q.trim().toLowerCase();
       const items = menuEl.items.filter((it) => !it.cap && !it.sep && (!kw || it.label.toLowerCase().includes(kw)));
-      list.innerHTML = kw ? (items.length ? itemsHtml(items) : '<div class="menu-cap">没有这个动作</div>') : itemsHtml(menuEl.items);
+      window.HarnessUI.renderInto(list, kw ? (items.length ? itemsHtml(items) : '<div class="menu-cap">没有这个动作</div>') : itemsHtml(menuEl.items));
       const first = $('button[data-do]', list); if (first) first.classList.add('on');
     }
 

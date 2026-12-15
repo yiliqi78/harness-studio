@@ -235,7 +235,7 @@
     );
     const cnt = effectiveBadgeCount();
     const badgeHtml = `<span data-mp-badge${cnt > 0 ? '' : ' hidden'} style="position:absolute;top:-4px;right:-4px;min-width:15px;height:15px;padding:0 3px;border-radius:999px;background:var(--acc,var(--ink,#1b1d22));color:var(--on-ink,#fff);font-size:9.5px;font-weight:700;line-height:15px;text-align:center;pointer-events:none;">${cnt > 0 ? cnt : ''}</span>`;
-    return `<button type="button" class="${cls}" ${actionAttr} title="打开独立思维行囊" aria-label="思维行囊" style="${extraStyle}">${BACKPACK_ICON_SVG}${badgeHtml}</button>`;
+    return `<button type="button" class="${cls}" ${actionAttr} data-tip="打开独立思维行囊" aria-label="思维行囊" style="${extraStyle}">${BACKPACK_ICON_SVG}${badgeHtml}</button>`;
   }
 
   window.__mindPack = {

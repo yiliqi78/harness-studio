@@ -20,6 +20,11 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Callable
 
+_RUNTIME = str(Path(__file__).resolve().parents[3] / "shared" / "runtime")
+if _RUNTIME not in sys.path:
+    sys.path.insert(0, _RUNTIME)
+import quiet_agy
+
 import blackboard
 import role_store
 
@@ -695,7 +700,7 @@ def _run_headless_llm(prompt: str) -> str:
     agy_bin = shutil.which("agy") or str(Path.home() / ".local/bin/agy")
     if Path(agy_bin).exists():
         try:
-            proc = subprocess.run(
+            proc = quiet_agy.run(
                 [
                     agy_bin,
                     "--model",
@@ -708,8 +713,6 @@ def _run_headless_llm(prompt: str) -> str:
                     "-p",
                     prompt,
                 ],
-                capture_output=True,
-                text=True,
                 timeout=95,
             )
             if proc.returncode == 0 and proc.stdout.strip():

@@ -6,6 +6,8 @@ import path from 'node:path';
 import { createRequire } from 'node:module';
 import crypto from 'node:crypto';
 import {
+  existingWorkspace,
+  projectFolders,
   initStarterWorkspace,
   loadCatalog,
   loadConfig,
@@ -175,6 +177,8 @@ async function handleRpc(rawPayload, session) {
         ok: true,
         catalog,
         config: loadConfig(),
+        projects: projectFolders(),
+        theme: themeStore.readThemeState({ autoPersistMigration: false }),
         doctor: lastDoctorReport,
         runtime: getRuntimeSummary(),
         localVersion: getLocalVersionInfo(),
@@ -183,12 +187,23 @@ async function handleRpc(rawPayload, session) {
       lastDoctorReport = await runDoctor();
       res = { ok: true, doctor: lastDoctorReport };
     } else if (action === 'applyConfig' || action === 'saveModules') {
-      const next = saveConfig({
-        enabledModules: payload?.enabledModules || {},
-        onboardingCompleted: true,
-      });
+      const enabledModules = payload?.enabledModules || {};
+      const updates = { enabledModules, onboardingCompleted: true };
+      if (payload?.workspaceDir !== undefined) updates.workspaceDir = existingWorkspace(payload.workspaceDir);
+      const variant = enabledModules['harness-theme'] === false ? 'original' : payload?.quickSkin;
+      let theme = themeStore.readThemeState({ autoPersistMigration: false });
+      if (variant === 'original') {
+        if (theme.global.enabled) theme = themeStore.disableHostTheme();
+      } else if (variant != null) {
+        if (!['her', 'spring', 'night'].includes(variant)) throw new Error('未知皮肤');
+        theme = themeStore.applyThemeAction({ scope: 'global', global: {
+          enabled: true, family: 'suite', variant, appearance: 'auto',
+        } });
+      }
+      const next = saveConfig(updates);
+      if (updates.workspaceDir) lastDoctorReport = null;
       reconcileModules();
-      res = { ok: true, config: next, runtime: getRuntimeSummary() };
+      res = { ok: true, config: next, theme, runtime: getRuntimeSummary() };
     } else if (action === 'saveIdentity') {
       const updates = {
         workspaceDir: payload?.workspaceDir,
@@ -283,7 +298,7 @@ async function pollCdp() {
         const res = await existingSess.evaluate('(window.__harnessStudio && window.__harnessStudio.codeHash) || ""');
         const loadedHash = String(res?.result?.value || '');
         if (currentHash && loadedHash !== currentHash) {
-          await existingSess.attachAndInject({ autoOpenOnboarding: false });
+          await existingSess.attachAndInject({ autoOpenOnboarding: !cfg.onboardingCompleted });
           log(`re-injected client.js (${loadedHash || 'none'} -> ${currentHash}) into ${t.title || wsUrl}`);
         }
       } catch {
@@ -320,7 +335,7 @@ function watchConfigFile() {
     fs.watch(dir, (_, filename) => {
       if (filename && filename !== 'config.json') return;
       clearTimeout(debounce);
-      debounce = setTimeout(() => reconcileModules(), 400);
+      debounce = setTimeout(() => { lastDoctorReport = null; reconcileModules(); }, 400);
     });
   } catch {}
 }

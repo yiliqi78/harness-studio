@@ -12,7 +12,8 @@ from collections import Counter
 from pathlib import Path
 from typing import Any
 
-from paths import BOARD_DIR, CSV_FILES, HOME, SYNC_BITABLE, WORKSPACE
+import paths
+from paths import HOME
 
 # 6 个互斥一级分类
 CATEGORIES = [
@@ -154,7 +155,7 @@ def detect_conflicts(issues: list[dict[str, Any]]) -> list[dict[str, Any]]:
         i for i in pending_issues
         if any(k in (i["target"] + " " + i["title"]) for k in ("AGENTS.md", "GEMINI.md", "全局规则"))
     ]
-    agents_size = (WORKSPACE / "AGENTS.md").stat().st_size if (WORKSPACE / "AGENTS.md").exists() else 0
+    agents_size = (paths.workspace() / "AGENTS.md").stat().st_size if (paths.workspace() / "AGENTS.md").exists() else 0
     gemini_size = (HOME / ".gemini" / "config" / "GEMINI.md").stat().st_size if (HOME / ".gemini" / "config" / "GEMINI.md").exists() else 0
     if len(rule_adds) >= 2:
         conflicts.append({
@@ -206,7 +207,7 @@ def detect_conflicts(issues: list[dict[str, Any]]) -> list[dict[str, Any]]:
 
 
 def load_board_data() -> dict[str, Any]:
-    raw_issues = _read_csv(CSV_FILES["issues"])
+    raw_issues = _read_csv(paths.csv_files()["issues"])
     issues: list[dict[str, Any]] = []
     for row in raw_issues:
         code = (row.get("Issue编号") or "").strip()
@@ -238,7 +239,7 @@ def load_board_data() -> dict[str, Any]:
     for item in issues:
         item["has_conflict"] = item["code"] in conflict_codes
 
-    raw_releases = _read_csv(CSV_FILES["releases"])
+    raw_releases = _read_csv(paths.csv_files()["releases"])
     releases = [
         {
             "record_id": r.get("record_id", ""),
@@ -255,7 +256,7 @@ def load_board_data() -> dict[str, Any]:
     ]
     releases.reverse()
 
-    raw_ideas = _read_csv(CSV_FILES["ideas"])
+    raw_ideas = _read_csv(paths.csv_files()["ideas"])
     ideas = [
         {
             "record_id": r.get("record_id", ""),
@@ -279,11 +280,11 @@ def load_board_data() -> dict[str, Any]:
     next_issue_num = max((i["num"] for i in issues), default=0) + 1
     next_idea_num = max((i["num"] for i in ideas), default=0) + 1
 
-    csv_mtime = CSV_FILES["issues"].stat().st_mtime if CSV_FILES["issues"].exists() else 0
+    csv_mtime = paths.csv_files()["issues"].stat().st_mtime if paths.csv_files()["issues"].exists() else 0
 
     return {
         "ok": True,
-        "sync_configured": SYNC_BITABLE.is_file(),
+        "sync_configured": paths.sync_bitable().is_file(),
         "updated_at": time.strftime("%Y-%m-%d %H:%M", time.localtime(csv_mtime)) if csv_mtime else "",
         "categories": CATEGORIES,
         "next_issue_code": f"H-{next_issue_num:03d}",
@@ -334,13 +335,13 @@ def _clean_error(raw: str) -> str:
 
 
 def _run_sync(args: list[str], timeout: int = 35) -> tuple[bool, str]:
-    if not SYNC_BITABLE.is_file():
+    if not paths.sync_bitable().is_file():
         return (
             False,
             "尚未接入飞书双轨看板（可选高级功能，不影响本地使用其他模块；如需启用，请在工作区配置双轨看板同步脚本并登录 lark-cli）",
         )
     res = subprocess.run(
-        [sys.executable, str(SYNC_BITABLE), *args],
+        [sys.executable, str(paths.sync_bitable()), *args],
         capture_output=True,
         text=True,
         timeout=timeout,

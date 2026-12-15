@@ -3,7 +3,7 @@
 配置合并优先级（高覆盖低）：
 1. 内置通用默认值（兼容标准工作区与常见约定，不强绑私有路径）
 2. 全局用户配置：~/.system-control/profile.json
-3. 工作区级配置：<WORKSPACE>/.harness-control.json
+3. 工作区级配置：<工作区>/.harness-control.json
 """
 from __future__ import annotations
 
@@ -11,13 +11,13 @@ import json
 from pathlib import Path
 from typing import Any
 
-from paths import BACKUP_DIR, BOARD_DIR, DATA_DIR, HOME, WORKSPACE
+import paths
+from paths import HOME, DATA_DIR
 
 GLOBAL_PROFILE_PATH = DATA_DIR / "profile.json"
-WORKSPACE_PROFILE_PATH = WORKSPACE / ".harness-control.json"
 
 DEFAULT_PROFILE: dict[str, Any] = {
-    # 长期记忆候选路径（相对 WORKSPACE 或绝对路径，按顺序取第一个存在的文件）
+    # 长期记忆候选路径（相对工作区或绝对路径，按顺序取第一个存在的文件）
     "memory_paths": [
         "09_主助手/MEMORY.md",
         "MEMORY.md",
@@ -29,9 +29,6 @@ DEFAULT_PROFILE: dict[str, Any] = {
         "WEEKLY.md",
         "weekly.md",
     ],
-    # 规则配置备份目录与看板目录
-    "backup_dir": str(BACKUP_DIR),
-    "board_dir": str(BOARD_DIR),
     # 客户端集合："auto" 表示始终检测 Antigravity，仅当工作区或本机存在 Claude 配置时才检测 Claude
     "clients": "auto",
     # 必选 / 可选外部 CLI（仅 required_clis 缺失会触发 FAIL）
@@ -68,7 +65,8 @@ def _read_json_dict(path: Path) -> dict[str, Any]:
         return {}
 
 
-def resolve_user_path(raw: str, base: Path = WORKSPACE) -> Path:
+def resolve_user_path(raw: str, base: Path | None = None) -> Path:
+    base = base or paths.workspace()
     text = str(raw or "").strip()
     if not text:
         return base
@@ -77,9 +75,9 @@ def resolve_user_path(raw: str, base: Path = WORKSPACE) -> Path:
 
 
 def load_health_profile() -> dict[str, Any]:
-    merged: dict[str, Any] = dict(DEFAULT_PROFILE)
+    merged: dict[str, Any] = dict(DEFAULT_PROFILE, backup_dir=str(paths.backup_dir()), board_dir=str(paths.board_dir()))
     sources: list[str] = []
-    for cfg_path in (GLOBAL_PROFILE_PATH, WORKSPACE_PROFILE_PATH):
+    for cfg_path in (GLOBAL_PROFILE_PATH, paths.workspace() / ".harness-control.json"):
         override = _read_json_dict(cfg_path)
         if override:
             merged.update(override)
@@ -93,14 +91,14 @@ def detect_active_clients(profile: dict[str, Any]) -> list[str]:
     if isinstance(declared, list) and declared:
         return [str(c).strip().lower() for c in declared if str(c).strip()]
     clients = ["antigravity"]
-    ws_claude = WORKSPACE / ".claude" / "settings.json"
-    ws_claude_md = WORKSPACE / "CLAUDE.md"
+    ws_claude = paths.workspace() / ".claude" / "settings.json"
+    ws_claude_md = paths.workspace() / "CLAUDE.md"
     if ws_claude.exists() or ws_claude_md.exists():
         clients.append("claude")
     return clients
 
 
-def find_first_existing(candidates: list[str], base: Path = WORKSPACE) -> Path | None:
+def find_first_existing(candidates: list[str], base: Path | None = None) -> Path | None:
     for item in candidates:
         p = resolve_user_path(item, base)
         if p.exists() and p.is_file():

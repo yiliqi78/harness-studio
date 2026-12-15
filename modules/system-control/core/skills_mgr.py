@@ -15,7 +15,8 @@ import time
 from pathlib import Path
 from typing import Any
 
-from paths import AGENTS_DIR, DATA_DIR, HOME, WORKSPACE
+import paths
+from paths import HOME, DATA_DIR
 
 _SHARED_DIR = Path(__file__).resolve().parents[3] / "shared"
 if str(_SHARED_DIR) not in sys.path:
@@ -51,13 +52,13 @@ def _collect_roles_for_discovery() -> list[dict[str, Any]]:
     roles: list[dict[str, Any]] = []
 
     # 1. Partner (workspace root AGENTS.md / SOUL.md)
-    if WORKSPACE.exists() and any((WORKSPACE / f).is_file() for f in ("AGENTS.md", "SOUL.md", "USER.md", "MEMORY.md")):
+    if paths.workspace().exists() and any((paths.workspace() / f).is_file() for f in ("AGENTS.md", "SOUL.md", "USER.md", "MEMORY.md")):
         pname = str(cfg.get("assistantName") or "").strip() or "主搭档"
         roles.append({
             "id": "__partner__",
             "name": pname,
             "org_tier": "partner",
-            "real_path": str(WORKSPACE),
+            "real_path": str(paths.workspace()),
             "triggers": [f"@@{pname}"],
             "summary": "工作区总控主搭档，负责日常对话与全局协同",
         })
@@ -82,8 +83,8 @@ def _collect_roles_for_discovery() -> list[dict[str, Any]]:
         })
 
     # 3. User-created workspace experts in 06_Agents/
-    if AGENTS_DIR.exists():
-        for d in sorted(AGENTS_DIR.iterdir()):
+    if paths.agents_dir().exists():
+        for d in sorted(paths.agents_dir().iterdir()):
             if not d.is_dir() or d.name.startswith(".") or d.name.startswith("_"):
                 continue
             ident = d / "identity.md"
@@ -111,7 +112,7 @@ def _collect_roles_for_discovery() -> list[dict[str, Any]]:
 
 
 def scan_skills_inventory(days: int = 30, force_refresh: bool = False) -> dict[str, Any]:
-    cache_key = f"days:{days}"
+    cache_key = f"{paths.workspace()}:days:{days}"
     now_ts = time.time()
     cached = _CACHE.get(cache_key)
     if not force_refresh and cached and (now_ts - cached["ts"]) < _CACHE_TTL:
@@ -125,7 +126,7 @@ def scan_skills_inventory(days: int = 30, force_refresh: bool = False) -> dict[s
         roles=roles,
         force_refresh=force_refresh,
         config=cfg,
-        workspace=WORKSPACE,
+        workspace=paths.workspace(),
     )
 
     installed_skills: list[dict[str, Any]] = analysis.get("installed_skills") or []
@@ -384,7 +385,7 @@ def _writable_skill_roots() -> list[Path]:
     cfg = workflow_discovery.studio_config()
     return [
         Path(r["path"])
-        for r in workflow_discovery.skill_roots(config=cfg, workspace=WORKSPACE, include_plugins=False)
+        for r in workflow_discovery.skill_roots(config=cfg, workspace=paths.workspace(), include_plugins=False)
         if r.get("writable")
     ]
 

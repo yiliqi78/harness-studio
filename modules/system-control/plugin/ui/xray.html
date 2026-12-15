@@ -713,12 +713,12 @@
     </div>
 
     <div class="nav-bar" role="tablist">
-      <button class="vtab active" data-view="all" title="展示输入、上下文注入、注意力偏移与模型回复">完整对话</button>
-      <button class="vtab" data-view="injection" title="聚焦每一轮进入了哪些上下文文件与来源">只看注入</button>
-      <button class="vtab" data-view="drift" title="只看发生纠偏或拉扯强度偏高的关键轮次">只看偏移</button>
+      <button class="vtab active" data-view="all" data-tip="展示输入、上下文注入、注意力偏移与模型回复">完整对话</button>
+      <button class="vtab" data-view="injection" data-tip="聚焦每一轮进入了哪些上下文文件与来源">只看注入</button>
+      <button class="vtab" data-view="drift" data-tip="只看发生纠偏或拉扯强度偏高的关键轮次">只看偏移</button>
       <span class="nav-divider" aria-hidden="true"></span>
       <div id="filter-pop-wrap" class="filter-pop-wrap">
-        <button id="btn-eng" type="button" class="sem-toggle active" title="勾选要显示的上下文来源类型">
+        <button id="btn-eng" type="button" class="sem-toggle active" data-tip="勾选要显示的上下文来源类型">
           <span class="sem-dot"></span><span id="filter-btn-label">只看语义 · 8/9</span>
           <svg style="width:12px;height:12px;opacity:.65;" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><polyline points="6 9 12 15 18 9"></polyline></svg>
         </button>
@@ -737,11 +737,11 @@
 
     <div class="controls">
       <div class="pal-seg" role="group" aria-label="外观主题">
-        <button type="button" class="pal-btn active" data-pal="her" title="素白浅色主题">素白</button>
-        <button type="button" class="pal-btn" data-pal="spring" title="春带彩主题">春带彩</button>
-        <button type="button" class="pal-btn" data-pal="night" title="暗夜深色主题">暗夜</button>
+        <button type="button" class="pal-btn active" data-pal="her" data-tip="素白浅色主题">素白</button>
+        <button type="button" class="pal-btn" data-pal="spring" data-tip="春带彩主题">春带彩</button>
+        <button type="button" class="pal-btn" data-pal="night" data-tip="暗夜深色主题">暗夜</button>
       </div>
-      <button id="btn-jump-review" class="pill" title="滚动到底部复盘与沉淀面板">跳至复盘</button>
+      <button id="btn-jump-review" class="pill" data-tip="查看你在本页右键记录的批注并一键汇总复盘">批注与复盘</button>
     </div>
   </header>
 
@@ -827,7 +827,7 @@
         <span id="rm-meta" class="muted-note">自动备份后再写回磁盘</span>
         <div class="review-btns">
           <button type="button" id="rm-cancel" class="pill">关闭</button>
-          <button type="button" id="rm-save" class="pill primary" title="先备份原文件到配置备份目录，再把修改写回磁盘">备份并保存</button>
+          <button type="button" id="rm-save" class="pill primary" data-tip="先备份原文件到配置备份目录，再把修改写回磁盘">备份并保存</button>
         </div>
       </div>
     </div>
@@ -835,6 +835,7 @@
 
   <!--__EMBEDDED_SCRIPT__-->
   <script src="/shared/themes/registry.js"></script>
+  <script src="/shared/runtime/ui-kit.js"></script>
   <script src="/shared/runtime/theme-bus.js"></script>
   <script>
     (function () {
@@ -864,6 +865,9 @@
 
       function applyPalette(pal, broadcast = false) {
         if (window.HarnessThemeBus) {
+          if (broadcast) {
+            window.HarnessThemeBus.setGlobal({ enabled: true, family: 'suite', variant: normalizeXrayPal(pal), appearance: 'auto' });
+          }
           const eff = window.HarnessThemeBus.applyToElements(document.documentElement, 'system-control');
           state.palette = eff.legacyPalette;
           document.querySelectorAll('[data-pal]').forEach((b) => b.classList.toggle('active', b.dataset.pal === state.palette));
@@ -970,7 +974,7 @@
       function updateReviewBadge() {
         const btn = document.getElementById('btn-jump-review');
         if (!btn) return;
-        btn.textContent = state.annotations.length ? `复盘 · ${state.annotations.length}` : '跳至复盘';
+        btn.textContent = state.annotations.length ? `批注 · ${state.annotations.length}` : '批注与复盘';
       }
 
       /* 轻量安全 Markdown 渲染器，清除裸露符号与 file:// 长路径 */
@@ -1225,7 +1229,7 @@
             <div class="rule-item-timing">${esc(it.timing || it.note)} · 约 ${(it.est_tokens / 1000).toFixed(1)}K</div>
             ${it.sections && it.sections.length ? `
               <div class="rule-tags">${it.sections.slice(0, 6).map((s) => it.editable
-                ? `<button type="button" class="rule-tag clickable" data-rule-path="${esc(it.path)}" data-rule-sec="${esc(s)}" title="点击预览或直接编辑这条规则">${esc(s)}</button>`
+                ? `<button type="button" class="rule-tag clickable" data-rule-path="${esc(it.path)}" data-rule-sec="${esc(s)}" data-tip="点击预览或直接编辑这条规则">${esc(s)}</button>`
                 : `<span class="rule-tag">${esc(s)}</span>`
               ).join('')}</div>
             ` : ''}
@@ -1268,7 +1272,7 @@
                 <div class="review-title">本次透视复盘与沉淀</div>
                 <div class="review-sub">勾选你认同的优化建议、补上你的体感观察，一键保存到复盘档案或直接提交到 Harness 迭代看板</div>
               </div>
-              <button type="button" class="pill" data-act="agree-all" title="勾选下方所有优化建议，不会影响已记录的批注">全选建议</button>
+              <button type="button" class="pill" data-act="agree-all" data-tip="勾选下方所有优化建议，不会影响已记录的批注">全选建议</button>
             </div>
 
             <div class="sug-check-list">
@@ -1309,9 +1313,9 @@
             <div class="review-actions">
               <span class="muted-note">已选 ${state.checkedSugs.size} / ${sugs.length} 条建议 · ${state.annotations.length} 条卡片批注</span>
               <div class="review-btns">
-                <button type="button" class="pill" data-act="copy-review" title="把勾选的建议、批注与补充体感整理成 Markdown 复制到剪贴板">复制复盘</button>
-                <button type="button" class="pill" data-act="save-review" title="保存到本机复盘档案（不写入飞书看板）" ${state.submitting ? 'disabled' : ''}>仅保存本地</button>
-                <button type="button" class="pill primary" data-act="submit-board" title="保存复盘并在飞书 Harness 改进看板新建一条待处理需求" ${state.submitting ? 'disabled' : ''}>保存并转需求</button>
+                <button type="button" class="pill" data-act="copy-review" data-tip="把勾选的建议、批注与补充体感整理成 Markdown 复制到剪贴板">复制复盘</button>
+                <button type="button" class="pill" data-act="save-review" data-tip="保存到本机复盘档案（不写入飞书看板）" ${state.submitting ? 'disabled' : ''}>仅保存本地</button>
+                <button type="button" class="pill primary" data-act="submit-board" data-tip="保存复盘并在飞书 Harness 改进看板新建一条待处理需求" ${state.submitting ? 'disabled' : ''}>保存并转需求</button>
               </div>
             </div>
 
@@ -1759,7 +1763,18 @@
 
       document.getElementById('btn-jump-review').addEventListener('click', () => {
         const el = document.getElementById('review-panel');
-        if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        if (!el) return;
+        const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
+        el.scrollIntoView({ behavior: reduced ? 'instant' : 'smooth', block: 'start' });
+        const observer = new IntersectionObserver(([entry]) => {
+          if (!entry.isIntersecting) return;
+          observer.disconnect();
+          el.animate([
+            { outline: '2px solid var(--acc)' },
+            { outline: '2px solid transparent' },
+          ], { duration: 1200, easing: 'ease-out' });
+        });
+        observer.observe(el);
       });
 
       /* 自定义下拉菜单 */

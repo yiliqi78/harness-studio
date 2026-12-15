@@ -10,14 +10,18 @@ import sys
 from pathlib import Path
 from typing import Any
 
-from paths import AGENTS_DIR, BACKUP_DIR, DATA_DIR, HOME, WORKSPACE
+import paths
+from paths import HOME, DATA_DIR
 
 BRAIN_DIR = HOME / ".gemini" / "antigravity" / "brain"
 XRAY_REVIEWS_PATH = DATA_DIR / "xray_reviews.jsonl"
-EDITABLE_RULE_FILES = {
-    (HOME / ".gemini" / "config" / "GEMINI.md").resolve(),
-    (WORKSPACE / "AGENTS.md").resolve(),
-}
+
+
+def editable_rule_files() -> set[Path]:
+    return {
+        (HOME / ".gemini" / "config" / "GEMINI.md").resolve(),
+        (paths.workspace() / "AGENTS.md").resolve(),
+    }
 
 # 可选用户自定义典型样板文件（~/.system-control/pinned_sessions.json），公开仓不硬编码作者私有会话
 PINNED_SAMPLES_PATH = DATA_DIR / "pinned_sessions.json"
@@ -140,7 +144,7 @@ def _shorten_path(path_str: str) -> str:
     if not path_str:
         return ""
     p = path_str.strip()
-    icloud_ws = str(WORKSPACE)
+    icloud_ws = str(paths.workspace())
     if p.startswith(icloud_ws):
         return "当前工作区" + p[len(icloud_ws):]
     alt_ws = str(HOME / "当前工作区")
@@ -283,7 +287,7 @@ def read_rule_section(path_str: str, section_title: str) -> dict[str, Any]:
         p = Path(path_str).expanduser().resolve()
     except Exception:
         return {"ok": False, "error": "文件路径无效"}
-    if p not in EDITABLE_RULE_FILES or not p.exists():
+    if p not in editable_rule_files() or not p.exists():
         return {"ok": False, "error": "仅支持在线编辑 GEMINI.md 与 AGENTS.md"}
     sec_map = _extract_rule_sections_map(p, max_items=50)
     if section_title not in sec_map:
@@ -306,7 +310,7 @@ def save_rule_section(path_str: str, section_title: str, new_content: str) -> di
         p = Path(path_str).expanduser().resolve()
     except Exception:
         return {"ok": False, "error": "文件路径无效"}
-    if p not in EDITABLE_RULE_FILES or not p.exists():
+    if p not in editable_rule_files() or not p.exists():
         return {"ok": False, "error": "仅支持在线编辑 GEMINI.md 与 AGENTS.md"}
 
     raw_text = p.read_text(encoding="utf-8", errors="ignore")
@@ -328,7 +332,7 @@ def save_rule_section(path_str: str, section_title: str, new_content: str) -> di
     # 自动备份原文件
     today = datetime.datetime.now().strftime("%Y-%m-%d")
     stamp = datetime.datetime.now().strftime("%H%M%S")
-    bdir = BACKUP_DIR / today
+    bdir = paths.backup_dir() / today
     bdir.mkdir(parents=True, exist_ok=True)
     backup_path = bdir / f"{p.stem}.{stamp}{p.suffix}"
     backup_path.write_text(raw_text, encoding="utf-8")
@@ -368,7 +372,7 @@ def scan_static_base() -> dict[str, Any]:
                 "est_tokens": _estimate_tokens_from_bytes(sz),
                 "note": note,
                 "timing": timing,
-                "editable": path.resolve() in EDITABLE_RULE_FILES,
+                "editable": path.resolve() in editable_rule_files(),
                 "sections": list(sec_map.keys()),
                 "section_contents": sec_map,
                 "engineering": False,
@@ -383,7 +387,7 @@ def scan_static_base() -> dict[str, Any]:
     )
     add_file(
         "AGENTS.md（当前工作区主入口）",
-        WORKSPACE / "AGENTS.md",
+        paths.workspace() / "AGENTS.md",
         "规则与入口",
         "打开 当前工作区时自动挂载，定义角色分工、文件命名、主助手启动序列与早晚盘机制",
         "命中工作区时常驻（首段注入）",

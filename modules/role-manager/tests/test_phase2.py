@@ -169,7 +169,7 @@ class Phase2DiscoveryTests(unittest.TestCase):
                 json.dumps({
                     "type": "user",
                     "timestamp": ts,
-                    "cwd": "/Users/test/Projects/demo-app",
+                    "cwd": str(self.home / "Projects/demo-app"),
                     "message": {"content": f"实现需求并跑审码和 QA 验证 #{i}"},
                 }),
                 json.dumps({
@@ -194,7 +194,7 @@ class Phase2DiscoveryTests(unittest.TestCase):
         for i in range(3):
             ts = week2
             lines = [
-                json.dumps({"type": "turn_context", "timestamp": ts, "payload": {"cwd": "/Users/test/Projects/web-ui"}}),
+                json.dumps({"type": "turn_context", "timestamp": ts, "payload": {"cwd": str(self.home / "Projects/web-ui")}}),
                 json.dumps({
                     "type": "response_item",
                     "timestamp": ts,
@@ -375,11 +375,8 @@ class Phase2DiscoveryTests(unittest.TestCase):
         import skills_mgr
 
         with patch.object(sc_paths, "HOME", self.home), \
-             patch.object(sc_paths, "WORKSPACE", self.ws), \
-             patch.object(sc_paths, "AGENTS_DIR", self.ws / "06_Agents"), \
+             patch.object(sc_paths, "workspace", return_value=self.ws), \
              patch.object(skills_mgr, "HOME", self.home), \
-             patch.object(skills_mgr, "WORKSPACE", self.ws), \
-             patch.object(skills_mgr, "AGENTS_DIR", self.ws / "06_Agents"), \
              patch.object(skills_mgr, "TRASH_SKILLS_DIR", self.home / ".system-control/trash/skills"):
             skills_mgr._clear_cache()
             inv = skills_mgr.scan_skills_inventory(days=60, force_refresh=True)

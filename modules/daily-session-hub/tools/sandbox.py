@@ -33,8 +33,8 @@ hub_store.add_note(
     source="sandbox",
 )
 hub_store.add_carryover(
-    "复核瑞幸 1205 复盘课件的移动端折行",
-    context="来源：早盘交接 · 今日重点",
+    "复核培训课件的移动端折行",
+    context="来源：晨间开工交接 · 今日重点",
     source_file="sandbox",
 )
 hub_store.add_carryover(

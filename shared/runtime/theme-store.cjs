@@ -283,6 +283,7 @@ function readSharedUiBundle() {
   ];
   const designJsFiles = ['icons.js', 'knot.js', 'lively.js', 'ui-kit.js'];
   const runtimeJsFiles = [
+    path.join(RUNTIME_DIR, 'ui-kit.js'),
     path.join(THEMES_DIR, 'registry.js'),
     path.join(RUNTIME_DIR, 'layout-manager.js'),
     path.join(RUNTIME_DIR, 'theme-bus.js'),

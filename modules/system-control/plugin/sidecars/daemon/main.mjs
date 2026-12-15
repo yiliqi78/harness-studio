@@ -1,4 +1,5 @@
 // Harness Control Sidecar daemon
+import { startQuietConversation } from '../../../../../shared/runtime/quiet-agy.mjs';
 import { execFile } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -89,19 +90,7 @@ async function createAntigravityConversation({ title, prompt, tags }) {
     convId = String(res.data?.conversation?.id || res.data?.conversationId || res.data?.id || '');
   }
   if (!convId) {
-    const agyBin = [path.join(os.homedir(), '.local/bin/agy'), '/usr/local/bin/agy', '/opt/homebrew/bin/agy'].find((p) => fs.existsSync(p));
-    if (agyBin) {
-      convId = await new Promise((resolve) => {
-        execFile(agyBin, ['--output-format', 'json', '--print-timeout', '45s', '-p', String(prompt || '')], { timeout: 50000, maxBuffer: 4 * 1024 * 1024 }, (_err, stdout) => {
-          const s = String(stdout || '');
-          const idx = s.indexOf('{');
-          if (idx >= 0) {
-            try { resolve(String(JSON.parse(s.slice(idx)).conversation_id || '')); return; } catch {}
-          }
-          resolve('');
-        });
-      });
-    }
+    convId = await startQuietConversation(prompt);
   }
   if (!convId) return { ok: false, error: res.error || '无法创建新对话' };
   return { ok: true, conversation_id: convId };
@@ -113,6 +102,7 @@ async function handleRpc(action, payload = {}) {
       return { ok: true, theme: themeStore.readThemeState({ autoPersistMigration: false }) };
     case 'theme_update':
       return { ok: true, theme: themeStore.applyThemeAction({ ...payload, moduleId: payload.moduleId || 'system-control' }) };
+    case 'switch_workspace': return callCore('POST', '/api/workspace', null, payload);
     case 'snapshot':
       return callCore('GET', '/api/snapshot', { save_health: payload.save_health ? '1' : '0' });
     case 'board_pull':

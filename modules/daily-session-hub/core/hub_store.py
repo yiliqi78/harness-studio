@@ -7,6 +7,7 @@ import json
 import os
 import re
 import sqlite3
+import sys
 import time
 import uuid
 from contextlib import contextmanager
@@ -14,13 +15,14 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
+_RUNTIME = str(Path(__file__).resolve().parents[3] / "shared" / "runtime")
+if _RUNTIME not in sys.path:
+    sys.path.insert(0, _RUNTIME)
+import quiet_agy
+
 BEIJING_TZ = timezone(timedelta(hours=8))
 
 def _default_workspace_root() -> str:
-    for key in ("SESSION_HUB_WORKSPACE", "HARNESS_WORKSPACE_DIR"):
-        raw = os.environ.get(key, "").strip()
-        if raw:
-            return str(Path(raw).expanduser())
     studio_home = Path(os.environ.get("HARNESS_STUDIO_HOME", str(Path.home() / ".harness-studio"))).expanduser()
     cfg_file = studio_home / "config.json"
     if cfg_file.exists():
@@ -31,6 +33,10 @@ def _default_workspace_root() -> str:
                 return str(Path(ws).expanduser())
         except Exception:
             pass
+    for key in ("SESSION_HUB_WORKSPACE", "HARNESS_WORKSPACE_DIR"):
+        raw = os.environ.get(key, "").strip()
+        if raw:
+            return str(Path(raw).expanduser())
     return str(studio_home / "workspace")
 
 
@@ -116,6 +122,8 @@ def load_config() -> dict[str, Any]:
                         cfg[k] = v
         except Exception:
             pass
+    if os.environ.get("HARNESS_STUDIO_ROOT"):
+        cfg["profile"]["workspace_root"] = _default_workspace_root()
     return cfg
 
 
@@ -447,7 +455,7 @@ def sync_carryovers_from_workspace() -> dict[str, Any]:
             p
             for p in focus_dir.glob("*.md")
             if p.name != "_本周.md"
-            and any(k in p.name for k in ("早盘", "晚盘", "交接", "inbox-todos", "遗留"))
+            and any(k in p.name for k in ("晨间开工", "傍晚收工", "早盘", "晚盘", "交接", "inbox-todos", "遗留"))
         ],
         key=lambda p: p.stat().st_mtime,
         reverse=True,
@@ -511,9 +519,6 @@ def _clean_snippet(text: str, max_len: int = 44) -> str:
 
 def _guess_project(text: str) -> str:
     rules = [
-        ("瑞幸", "瑞幸项目"),
-        ("执素", "执素"),
-        ("College", "College教学"),
         ("课件", "教学课件"),
         ("Tiny Inbox", "Tiny Inbox"),
         ("tiny-inbox", "Tiny Inbox"),
@@ -523,7 +528,6 @@ def _guess_project(text: str) -> str:
         ("系统看板", "Harness系统"),
         ("飞书", "飞书协作"),
         ("主助手", "主助手系统"),
-        ("Her", "Her产品"),
     ]
     low = text.lower()
     for kw, label in rules:
@@ -735,7 +739,6 @@ def _fallback_title(detail: dict[str, Any]) -> str:
 def generate_chinese_title(conv: dict[str, Any]) -> dict[str, Any]:
     """Use local LLM (gemini-4-neon-low) to generate a minimal, goal-oriented Chinese session title."""
     import shutil
-    import subprocess
 
     detail, context = _build_title_context(conv)
     cid = detail["id"]
@@ -748,7 +751,7 @@ def generate_chinese_title(conv: dict[str, Any]) -> dict[str, Any]:
         "2. 原标题够好就保留：如果原标题已经简短（≤10字）且准确反映当前核心目标（例如群/人名讨论组、或已准确的简短任务名），且话题没有跑偏，直接原样保留原标题；\n"
         "3. 话题转向才重命名：只有当原标题是英文自动标题、半截提问、过长啰嗦，或对话后来明显转向新目标时，才按当前正在推进的目标重写；\n"
         "4. 保留专有名词与文件名：英文专有名词、产品名、文件名（如 Day Open、Day Close、SOUL.md、MEMORY.md、Handoff、PR 等）直接保留英文，严禁硬翻成中文；\n"
-        "5. 早晚盘固定格式：Day Open / Day Close 例行交接统一简写为「MMDD Day Open」或「MMDD Day Close」（例如「1212 Day Open」）；\n"
+        "5. 开工与收工固定格式：Day Open / Day Close 例行交接统一简写为「MMDD Day Open」或「MMDD Day Close」（例如「1212 Day Open」）；\n"
         "6. 只输出最终标题本身，不要引号、书名号、方括号、序号、句尾标点或任何解释。\n\n"
         f"{context}"
     )
@@ -758,7 +761,7 @@ def generate_chinese_title(conv: dict[str, Any]) -> dict[str, Any]:
     agy_bin = shutil.which("agy") or str(Path.home() / ".local/bin/agy")
     if Path(agy_bin).exists():
         try:
-            proc = subprocess.run(
+            proc = quiet_agy.run(
                 [
                     agy_bin,
                     "--model",
@@ -771,8 +774,6 @@ def generate_chinese_title(conv: dict[str, Any]) -> dict[str, Any]:
                     "-p",
                     prompt,
                 ],
-                capture_output=True,
-                text=True,
                 timeout=30,
             )
             if proc.returncode == 0 and proc.stdout:
@@ -842,7 +843,6 @@ def generate_batch_chinese_titles(
 ) -> dict[str, Any]:
     """Batch-generate minimal, goal-oriented titles for multiple conversations in chunked LLM calls."""
     import shutil
-    import subprocess
 
     init_db()
     with connect() as conn:
@@ -908,19 +908,19 @@ def generate_batch_chinese_titles(
                 "2. 原标题够好就保留：如果原标题已经简短（≤10字）且准确反映当前核心目标（例如某个群/人名讨论组、或已准确的简短任务名），且话题没有跑偏，直接原样保留原标题，不要强行改写或扩写。\n"
                 "3. 话题转向才重命名：只有当原标题是英文自动标题、半截提问、过长啰嗦，或对话后来明显转向新目标时，才按当前正在推进的目标重写（如果最新一句只是“继续/好的”，结合前文和最新回复判断当前目标）。\n"
                 "4. 保留专有名词与文件名：英文专有名词、产品名、文件名（如 Day Open、Day Close、SOUL.md、MEMORY.md、Handoff、PR 等）直接保留英文，严禁硬翻成中文。\n"
-                "5. 早晚盘固定格式：Day Open / Day Close 例行交接统一简写为「MMDD Day Open」或「MMDD Day Close」（例如「1212 Day Open」）。\n"
+                "5. 开工与收工固定格式：Day Open / Day Close 例行交接统一简写为「MMDD Day Open」或「MMDD Day Close」（例如「1212 Day Open」）。\n"
                 "6. 区分度与纯净输出：不同会话避免重名；不要引号、书名号、方括号、序号或句尾标点。\n\n"
                 "风格示例：\n"
                 "- 英文长标题讲给插件加批量重命名 -> 任务批量重命名\n"
                 "- 半截提问“我觉得在角色管理里...”后来在调图标 -> 插件图标设计\n"
                 "- 原标题“瘦身 SOUL.md”且全程都在瘦身该文件 -> 瘦身 SOUL.md（直接保留）\n"
-                "- 原标题“高高讨论组”且全程都在处理该群事务 -> 高高讨论组（直接保留）\n"
+                "- 原标题“项目讨论组”且全程都在处理该群事务 -> 项目讨论组（直接保留）\n"
                 "- 原标题“[Day Open] 12-12 10:00 开工交接” -> 1212 Day Open\n\n"
                 "只输出严格合法的 JSON 对象（键为会话 ID，值为最终标题），不要 Markdown 代码块或任何解释。\n\n"
                 + "\n\n".join(blocks)
             )
             try:
-                proc = subprocess.run(
+                proc = quiet_agy.run(
                     [
                         agy_bin,
                         "--model",
@@ -933,8 +933,6 @@ def generate_batch_chinese_titles(
                         "-p",
                         prompt,
                     ],
-                    capture_output=True,
-                    text=True,
                     timeout=48,
                 )
                 if proc.returncode == 0 and proc.stdout:
@@ -1244,7 +1242,7 @@ def enrich_sessions(conversations: list[dict[str, Any]]) -> list[dict[str, Any]]
                 "drifted": drifted,
                 "is_routine": any(
                     kw in f"{title} {origin} {str(st.get('summary') or '')}".lower()
-                    for kw in ("day open", "day close", "早盘", "晚盘", "每日交接", "今日工作意图", "今日意图", "daily brief")
+                    for kw in ("day open", "day close", "晨间开工", "傍晚收工", "早盘", "晚盘", "每日交接", "今日工作意图", "今日意图", "daily brief")
                 ),
                 "turn_count": turn_count,
                 "note": meta.get("note", ""),

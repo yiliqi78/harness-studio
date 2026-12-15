@@ -575,7 +575,7 @@ kbd { font-family: var(--mono); font-size: var(--fs-xs); line-height: 1; color: 
   display: none;
   z-index: 3;
   white-space: nowrap;
-  background: linear-gradient(180deg, rgba(var(--glass), .96), rgba(var(--glass), .92));
+  background: var(--surface);
   -webkit-backdrop-filter: blur(22px) saturate(1.35);
   backdrop-filter: blur(22px) saturate(1.35);
   border-radius: var(--r-pill);
@@ -649,7 +649,7 @@ kbd { font-family: var(--mono); font-size: var(--fs-xs); line-height: 1; color: 
   min-width: 220px;
   max-width: 300px;
   padding: var(--s-2);
-  background: linear-gradient(180deg, rgba(var(--glass), .96), rgba(var(--glass), .92));
+  background: var(--surface);
   -webkit-backdrop-filter: blur(24px) saturate(1.4);
   backdrop-filter: blur(24px) saturate(1.4);
   border-radius: var(--r-block);
@@ -1221,7 +1221,7 @@ button.lg:hover .lg-q { color: var(--ink); }
   max-height: min(420px, calc(100% - 16px));
   overflow: hidden;
   padding: var(--s-4) var(--s-5) var(--s-3);
-  background: linear-gradient(180deg, rgba(var(--glass), .96), rgba(var(--glass), .92));
+  background: var(--surface);
   -webkit-backdrop-filter: blur(24px) saturate(1.4);
   backdrop-filter: blur(24px) saturate(1.4);
   border-radius: var(--r-card);

@@ -239,7 +239,7 @@
     const btn = document.createElement('button');
     btn.id = FLOAT_NAV_BTN_ID;
     btn.type = 'button';
-    btn.title = '外观切换与侧栏菜单管理';
+    btn.dataset.tip = '外观切换与侧栏菜单管理';
     btn.setAttribute('aria-label', '外观切换与侧栏菜单管理');
     btn.setAttribute('aria-expanded', 'false');
     btn.appendChild(makeSlidersIcon());
@@ -378,7 +378,7 @@
     custBtn.id = 'harness-theme-brand-nav-btn';
     custBtn.type = 'button';
     custBtn.className = 'ht-brand-icon-btn';
-    custBtn.title = '外观切换与侧栏菜单管理';
+    custBtn.dataset.tip = '外观切换与侧栏菜单管理';
     custBtn.setAttribute('aria-label', '外观切换与侧栏菜单管理');
     custBtn.setAttribute('aria-expanded', 'false');
     custBtn.appendChild(makeSlidersIcon());
