@@ -39,10 +39,104 @@ function resolveAppDataDir(platform = process.platform, homeDir = os.homedir(), 
   return env.XDG_CONFIG_HOME || path.join(homeDir, '.config');
 }
 
-function resolvePortFile(env = process.env) {
+function resolvePortFile(env = process.env, platform = process.platform, homeDir = os.homedir()) {
   const explicit = String(env.HARNESS_STUDIO_PORT_FILE || env.AGY_PORT_FILE || '').trim();
   if (explicit) return path.resolve(explicit);
-  return path.join(resolveAppDataDir(process.platform, os.homedir(), env), 'Antigravity', 'DevToolsActivePort');
+  return path.join(resolveAppDataDir(platform, homeDir, env), 'Antigravity', 'DevToolsActivePort');
+}
+
+export function detectAntigravityProcess(platform = process.platform) {
+  try {
+    if (platform === 'darwin' || platform === 'linux') {
+      const pgrepArgs = platform === 'darwin' ? ['-x', 'Antigravity'] : ['-ix', 'antigravity'];
+      const out = execFileSync('pgrep', pgrepArgs, {
+        encoding: 'utf8',
+        timeout: 2000,
+        stdio: ['ignore', 'pipe', 'pipe'],
+      });
+      const pids = out.split(/\r?\n/).map((s) => s.trim()).filter((s) => s && s !== String(process.pid));
+      return pids.length > 0;
+    }
+    if (platform === 'win32') {
+      const out = execFileSync('tasklist', ['/FI', 'IMAGENAME eq Antigravity.exe', '/NH'], {
+        encoding: 'utf8',
+        timeout: 2000,
+        stdio: ['ignore', 'pipe', 'pipe'],
+      });
+      return /antigravity\.exe/i.test(out);
+    }
+    return null;
+  } catch (err) {
+    if (err && typeof err.status === 'number' && err.status === 1 && (platform === 'darwin' || platform === 'linux')) {
+      return false;
+    }
+    return null;
+  }
+}
+
+export function buildCdpGuidance(platform = process.platform, { running = null } = {}) {
+  if (platform === 'darwin') {
+    const cmd = 'env -u ELECTRON_RUN_AS_NODE open -a /Applications/Antigravity.app --args --remote-debugging-port=0';
+    if (running === true) {
+      return `请先完全退出 Antigravity（Cmd+Q），再带调试端口重启：${cmd}（使用 0 自动分配空闲端口，可避免与 Chrome 9222 冲突；也可设置环境变量 AGY_CDP_PORT）。`;
+    }
+    return `请先启动 Antigravity 桌面端；若打开后仍未连通，请带调试端口启动：${cmd}（也可设置环境变量 AGY_CDP_PORT）。`;
+  }
+  if (running === true) {
+    return '请先完全退出 Antigravity，再在启动参数中加入 --remote-debugging-port=0 重新启动（或设置环境变量 AGY_CDP_PORT）。';
+  }
+  return '确保 Antigravity 桌面端已打开；若长期无法连通，请在启动参数中加入 --remote-debugging-port=0 重新启动（或设置环境变量 AGY_CDP_PORT）。';
+}
+
+export function evaluateCdpCheck({ cdpPort, portSource, cdpProbe, antigravityRunning, platform = process.platform }) {
+  const cdpOk = Boolean(cdpProbe?.reachable && cdpProbe?.workbenchTargets > 0);
+  if (cdpOk) {
+    return {
+      ok: true,
+      status: 'pass',
+      detail: `已连通（端口 ${cdpPort}，识别到 ${cdpProbe.workbenchTargets} 个工作台窗口，来源 ${portSource}）`,
+      fix: '',
+    };
+  }
+
+  if (cdpPort && cdpProbe?.reachable) {
+    return {
+      ok: false,
+      status: 'warn',
+      detail: `已连通端口 ${cdpPort}（${portSource}），但未发现 Antigravity 工作台窗口（当前页面数 ${cdpProbe.targets ?? 0}）`,
+      fix: `请确认 Antigravity 主窗口已完全加载；若该端口被其他应用（如 Chrome）占用，${buildCdpGuidance(platform, { running: antigravityRunning })}`,
+    };
+  }
+
+  let detail;
+  if (cdpPort) {
+    const reason = cdpProbe?.error || '未连通';
+    const isEnvPort = portSource === 'env:AGY_CDP_PORT';
+    if (antigravityRunning === true) {
+      detail = isEnvPort
+        ? `检测到 Antigravity 桌面端正在运行，但环境变量 AGY_CDP_PORT 指向的端口 ${cdpPort} 无法连通（${reason}），请确认端口配置或本次启动是否已开启远程调试`
+        : `检测到 Antigravity 桌面端正在运行，但端口 ${cdpPort}（${portSource}）无法连通（${reason}），可能是本次启动未开启远程调试端口（端口文件为上次残留）`;
+    } else if (antigravityRunning === false) {
+      detail = isEnvPort
+        ? `环境变量 AGY_CDP_PORT 指向端口 ${cdpPort}，但 Antigravity 桌面端当前未运行（${reason}）`
+        : `检测到残留端口 ${cdpPort}（${portSource}），但 Antigravity 桌面端当前未运行（${reason}）`;
+    } else {
+      detail = `检测到端口 ${cdpPort}（${portSource}），但当前未连通（${reason}）`;
+    }
+  } else if (antigravityRunning === true) {
+    detail = '检测到 Antigravity 桌面端正在运行，但未检测到 DevToolsActivePort（未开启远程调试端口，图形面板无法注入）';
+  } else if (antigravityRunning === false) {
+    detail = '未检测到 DevToolsActivePort（Antigravity 桌面端尚未运行）';
+  } else {
+    detail = '未检测到 DevToolsActivePort（Antigravity 可能尚未运行，或未开启远程调试端口）';
+  }
+
+  return {
+    ok: false,
+    status: 'warn',
+    detail,
+    fix: buildCdpGuidance(platform, { running: antigravityRunning }),
+  };
 }
 
 function probeCdp(port, timeoutMs = 1500) {
@@ -164,7 +258,7 @@ export async function runDoctor(opts = {}) {
   let score = 100;
 
   // 1. OS & Platform
-  const platform = process.platform;
+  const platform = opts.platform || process.platform;
   const arch = process.arch;
   const osSupported = platform === 'darwin' || platform === 'linux' || platform === 'win32';
   checks.push({
@@ -231,7 +325,7 @@ export async function runDoctor(opts = {}) {
   if (!geminiExists) score -= 15;
 
   // 5. CDP / DevToolsActivePort
-  const portFile = resolvePortFile(env);
+  const portFile = resolvePortFile(env, platform);
   let cdpPort = env.AGY_CDP_PORT ? Number.parseInt(String(env.AGY_CDP_PORT), 10) : null;
   let portSource = cdpPort ? 'env:AGY_CDP_PORT' : '';
   if (!cdpPort && fs.existsSync(portFile)) {
@@ -244,23 +338,29 @@ export async function runDoctor(opts = {}) {
       }
     } catch {}
   }
-  const cdpProbe = await probeCdp(cdpPort);
-  const cdpOk = cdpProbe.reachable && cdpProbe.workbenchTargets > 0;
+  const cdpProbeFn = typeof opts.probeCdp === 'function' ? opts.probeCdp : probeCdp;
+  const detectRunningFn = typeof opts.detectAntigravityRunning === 'function'
+    ? opts.detectAntigravityRunning
+    : detectAntigravityProcess;
+  const cdpProbe = await cdpProbeFn(cdpPort);
+  const cdpOk = Boolean(cdpProbe.reachable && cdpProbe.workbenchTargets > 0);
+  const antigravityRunning = cdpOk ? true : detectRunningFn(platform);
+  const cdpEval = evaluateCdpCheck({
+    cdpPort,
+    portSource,
+    cdpProbe,
+    antigravityRunning,
+    platform,
+  });
   checks.push({
     id: 'antigravity_cdp',
     title: 'Antigravity 图形面板注入通道（CDP）',
-    status: cdpOk ? 'pass' : cdpPort ? 'warn' : 'warn',
+    status: cdpEval.status,
     weight: 20,
-    detail: cdpOk
-      ? `已连通（端口 ${cdpPort}，识别到 ${cdpProbe.workbenchTargets} 个工作台窗口，来源 ${portSource}）`
-      : cdpPort
-        ? `检测到端口 ${cdpPort}（${portSource}），但当前未连通（${cdpProbe.error || '未找到工作台页'}）`
-        : '未检测到 DevToolsActivePort（Antigravity 可能尚未运行）',
-    fix: cdpOk
-      ? ''
-      : '确保 Antigravity 桌面端已打开；若长期无法连通，可在启动参数确认调试端口开启或设置环境变量 AGY_CDP_PORT。',
+    detail: cdpEval.detail,
+    fix: cdpEval.fix,
   });
-  if (!cdpOk) score -= 15;
+  if (!cdpEval.ok) score -= 15;
 
   // 6. Workspace & Role Harness Foundation
   const wsDir = config.workspaceDir;
@@ -314,12 +414,13 @@ export async function runDoctor(opts = {}) {
   });
 
   // 8. Module ports check
+  const probePortFn = typeof opts.probePortInUse === 'function' ? opts.probePortInUse : probePortInUse;
   const portStatus = {};
   for (const mod of catalog.modules) {
     if (!mod.port) continue;
     portStatus[mod.id] = {
       port: mod.port,
-      listening: await probePortInUse(mod.port),
+      listening: await probePortFn(mod.port),
     };
   }
 
@@ -352,6 +453,7 @@ export async function runDoctor(opts = {}) {
       cdpPort: cdpPort || null,
       cdpReachable: cdpProbe.reachable,
       workbenchTargets: cdpProbe.workbenchTargets,
+      antigravityRunning,
     },
     checks,
     conflicts,

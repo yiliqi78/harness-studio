@@ -142,6 +142,11 @@ async function main() {
       const conflictStr = conflict ? ' [检测到独立旧插件]' : '';
       console.log(`  [${on ? 'ON ' : 'OFF'}] ${mod.id.padEnd(18)} ${mod.name.padEnd(6)} ${portStr}${conflictStr}`);
     }
+    const cdpCheck = report.checks.find((c) => c.id === 'antigravity_cdp');
+    if (cdpCheck && cdpCheck.status !== 'pass') {
+      console.log(`\n[提示] 图形面板通道（CDP）：${cdpCheck.detail}`);
+      if (cdpCheck.fix) console.log(`       -> ${cdpCheck.fix}`);
+    }
     if (report.peerThemes?.length) {
       console.log(`\n[提示] 检测到已收编的独立皮肤插件：${report.peerThemes.map((p) => p.dir).join('、')}`);
       console.log('       可运行 harness-studio cleanup-legacy-themes --apply 安全归档停用，避免重复注入。');
