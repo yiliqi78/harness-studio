@@ -198,7 +198,7 @@ class TestContractsAndDiscovery(unittest.TestCase):
             _, errs = verify_repo.check_contracts(pathlib.Path(td), files=[])
             self.assertGreaterEqual(len(errs), 3)
 
-    def test_bom_python_syntax_regex_comments_and_esm_jsdom_guard(self) -> None:
+    def test_bom_python_syntax_and_test_discovery(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             root = pathlib.Path(td)
             (root / "tests" / "nested").mkdir(parents=True)
@@ -206,16 +206,8 @@ class TestContractsAndDiscovery(unittest.TestCase):
 
             (root / "tests" / "bom.py").write_bytes(b"\xef\xbb\xbfx = 1\n")
             (root / "tests" / "bad.json").write_text("{bad", encoding="utf-8")
-            # 包含正则字面量 /'/g 后紧跟注释里的 require('jsdom') -> 必须归入 pure_node
-            (root / "tests" / "nested" / "pure.test.mjs").write_text(
-                "const r = /'/g;\n// require('jsdom') in comment\nconst s = \"'\";\nexport {};\n",
-                encoding="utf-8",
-            )
-            # 包含正则字面量 /[/*]/ 后跟真实 require('jsdom') -> 必须归入 jsdom_node
-            (root / "modules" / "m1" / "tests" / "dom.test.cjs").write_text(
-                "const r = /[/*]/; const { JSDOM } = require( 'jsdom' ); /* end */\n",
-                encoding="utf-8",
-            )
+            (root / "tests" / "nested" / "pure.test.mjs").write_text("export {};\n", encoding="utf-8")
+            (root / "modules" / "m1" / "tests" / "dom.test.cjs").write_text("module.exports = {};\n", encoding="utf-8")
             (root / "tests" / "nested" / "test_deep.py").write_text("x = 1\n", encoding="utf-8")
 
             py_cnt, _, syn_errs = verify_repo.check_syntax(root, ["tests/bom.py", "tests/bad.json"])
@@ -223,7 +215,7 @@ class TestContractsAndDiscovery(unittest.TestCase):
             self.assertEqual(len(syn_errs), 1)
             self.assertIn("tests/bad.json", syn_errs[0])
 
-            disc, disc_errs = verify_repo.discover_tests(
+            disc = verify_repo.discover_tests(
                 root,
                 [
                     "tests/nested/pure.test.mjs",
@@ -231,37 +223,11 @@ class TestContractsAndDiscovery(unittest.TestCase):
                     "tests/nested/test_deep.py",
                 ],
             )
-            self.assertEqual(disc_errs, [])
-            self.assertEqual(disc["pure_node"], ["tests/nested/pure.test.mjs"])
-            self.assertEqual(disc["jsdom_node"], ["modules/m1/tests/dom.test.cjs"])
+            self.assertEqual(
+                disc["node"],
+                ["tests/nested/pure.test.mjs", "modules/m1/tests/dom.test.cjs"],
+            )
             self.assertEqual(disc["python"], ["tests/nested/test_deep.py"])
-
-            # ESM 静态 import jsdom 必须明确报错提示（Node ESM 忽略 NODE_PATH）
-            (root / "tests" / "bad_esm.test.mjs").write_text(
-                "import { JSDOM } from 'jsdom';\n", encoding="utf-8"
-            )
-            _, esm_errs = verify_repo.discover_tests(root, ["tests/bad_esm.test.mjs"])
-            self.assertTrue(any("NODE_PATH" in e for e in esm_errs), esm_errs)
-
-            # 推荐写法 createRequire(import.meta.url)('jsdom') 必须准确归入 jsdom_node
-            (root / "tests" / "good_esm_dom.test.mjs").write_text(
-                "import { createRequire } from 'node:module';\n"
-                "const { JSDOM } = createRequire(import.meta.url)('jsdom');\n",
-                encoding="utf-8",
-            )
-            # 嵌套 HTML 模板字符串 + ${...} 内注释不得触发误判或失步
-            (root / "tests" / "nested_tpl.test.mjs").write_text(
-                "const html = `<div>${items.map(x => `<span>${x}</span>`).join('')}</div>`;\n"
-                "// import { JSDOM } from 'jsdom'\n"
-                "const html2 = `<div>${\n  // do not require('jsdom') here\n  render()\n}</div>`;\n",
-                encoding="utf-8",
-            )
-            disc2, errs2 = verify_repo.discover_tests(
-                root, ["tests/good_esm_dom.test.mjs", "tests/nested_tpl.test.mjs"]
-            )
-            self.assertEqual(errs2, [])
-            self.assertEqual(disc2["jsdom_node"], ["tests/good_esm_dom.test.mjs"])
-            self.assertEqual(disc2["pure_node"], ["tests/nested_tpl.test.mjs"])
 
 
 class TestSmokeAssertions(unittest.TestCase):

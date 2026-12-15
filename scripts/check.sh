@@ -2,7 +2,7 @@
 # Harness Studio — 统一质量与业务契约校验脚本（本地与 GitHub Actions CI 共用）
 #
 # 用法:
-#   ./scripts/check.sh                             # 本地完整校验（若无 jsdom 则自动跳过浮窗 DOM 测试并提示）
+#   ./scripts/check.sh                             # 本地完整校验（缺 jsdom 时依赖 jsdom 的单测自动跳过并提示）
 #   ./scripts/check.sh --strict                    # 严格模式（缺 jsdom 直接失败；CI=true 时自动开启）
 #   ./scripts/check.sh --base <ref> [--head <ref>] # 指定 git 基准/目标提交用于 git diff --check（CI 使用）
 set -euo pipefail
@@ -66,8 +66,8 @@ step() {
   echo "==> $1"
 }
 
-# [1/8] 运行时最低版本 + 全仓 Shell / JS / Python / JSON 语法校验
-step "[1/8] 运行时版本与全仓语法校验 (Node >= 22 / Python >= 3.10 / Shell / JSON)"
+# [1/7] 运行时最低版本 + 全仓 Shell / JS / Python / JSON 语法校验
+step "[1/7] 运行时版本与全仓语法校验 (Node >= 22 / Python >= 3.10 / Shell / JSON)"
 
 command -v node >/dev/null 2>&1 || { echo "[FAIL] 未找到 node（需要 >= 22）" >&2; exit 1; }
 command -v python3 >/dev/null 2>&1 || { echo "[FAIL] 未找到 python3（需要 >= 3.10）" >&2; exit 1; }
@@ -102,16 +102,16 @@ echo "  Shell syntax OK: ${sh_count} files"
 echo "  JS/CJS/MJS syntax OK: ${js_count} files"
 python3 "$VERIFY_PY" syntax
 
-# [2/8] 业务契约与清单一致性校验
-step "[2/8] 业务契约与清单一致性校验 (catalog / AGENTS.md / PERSONA / SKILL / starter)"
+# [2/7] 业务契约与清单一致性校验
+step "[2/7] 业务契约与清单一致性校验 (catalog / AGENTS.md / PERSONA / SKILL / starter)"
 python3 "$VERIFY_PY" contracts
 
-# [3/8] 开源防隐私与密钥泄露扫描
-step "[3/8] 开源防隐私与密钥泄露扫描 (个人路径 / 飞书 ID / 密钥)"
+# [3/7] 开源防隐私与密钥泄露扫描
+step "[3/7] 开源防隐私与密钥泄露扫描 (个人路径 / 飞书 ID / 密钥)"
 python3 "$VERIFY_PY" privacy
 
-# [4/8] Git Diff 空白与冲突标记检查
-step "[4/8] Git Diff 空白与冲突标记检查 (git diff --check)"
+# [4/7] Git Diff 空白与冲突标记检查
+step "[4/7] Git Diff 空白与冲突标记检查 (git diff --check)"
 
 if [[ -n "$BASE_REF" ]]; then
   if git rev-parse --verify "${BASE_REF}^{commit}" >/dev/null 2>&1 \
@@ -135,58 +135,58 @@ else
   echo "  git diff --check OK"
 fi
 
-# [5/8] Node 零依赖单元测试
-step "[5/8] Node 零依赖单元测试"
+# [5/7] Node 单元测试（由 Node 运行时本身判定依赖，不手搓静态 JS 分类器）
+step "[5/7] Node 单元测试"
 
-PURE_NODE_LIST="$TMP_WORK/pure-node.list"
-python3 "$VERIFY_PY" discover-tests pure_node > "$PURE_NODE_LIST"
-PURE_NODE_TESTS=()
+NODE_TEST_LIST="$TMP_WORK/node-tests.list"
+python3 "$VERIFY_PY" discover-tests node > "$NODE_TEST_LIST"
+NODE_TESTS=()
 while IFS= read -r tfile; do
-  if [[ -n "$tfile" ]]; then PURE_NODE_TESTS+=("$tfile"); fi
-done < "$PURE_NODE_LIST"
+  if [[ -n "$tfile" ]]; then NODE_TESTS+=("$tfile"); fi
+done < "$NODE_TEST_LIST"
 
-if [[ "${#PURE_NODE_TESTS[@]}" -eq 0 ]]; then
-  echo "[FAIL] 未发现任何纯 Node 单元测试 (*.test.cjs / *.test.mjs)" >&2
+if [[ "${#NODE_TESTS[@]}" -eq 0 ]]; then
+  echo "[FAIL] 未发现任何 Node 单元测试 (*.test.cjs / *.test.mjs)" >&2
   exit 1
 fi
 
-for tfile in "${PURE_NODE_TESTS[@]}"; do
-  echo "  -> node --test $tfile"
-  node --test "$tfile"
-done
-
-# [6/8] Node 浮窗 DOM 单元测试（依赖 jsdom）
-step "[6/8] Node 浮窗 DOM 测试 (jsdom)"
-
-JSDOM_NODE_LIST="$TMP_WORK/jsdom-node.list"
-python3 "$VERIFY_PY" discover-tests jsdom_node > "$JSDOM_NODE_LIST"
-JSDOM_NODE_TESTS=()
-while IFS= read -r tfile; do
-  if [[ -n "$tfile" ]]; then JSDOM_NODE_TESTS+=("$tfile"); fi
-done < "$JSDOM_NODE_LIST"
-
-TOTAL_JSDOM="${#JSDOM_NODE_TESTS[@]}"
-if [[ "$TOTAL_JSDOM" -gt 0 ]]; then
-  if node -e "require.resolve('jsdom')" >/dev/null 2>&1; then
-    for tfile in "${JSDOM_NODE_TESTS[@]}"; do
-      echo "  -> node --test $tfile"
-      node --test "$tfile"
-    done
-  elif [[ "$STRICT" -eq 1 ]]; then
-    echo "[FAIL] 严格模式/CI 下缺少 jsdom，无法运行 ${TOTAL_JSDOM} 项浮窗 DOM 测试。" >&2
-    echo "       可执行: npm --prefix /tmp/hs-test-deps install --no-save --ignore-scripts jsdom@29.1.1 && NODE_PATH=/tmp/hs-test-deps/node_modules ./scripts/check.sh --strict" >&2
-    exit 1
-  else
-    echo "  [SKIP] 本地未检测到 jsdom，已跳过 ${TOTAL_JSDOM} 项浮窗 DOM 测试（CI 将强制执行）。"
-    echo "         如需本地补跑，运行："
-    echo "         npm --prefix /tmp/hs-test-deps install --no-save --ignore-scripts jsdom@29.1.1 && NODE_PATH=/tmp/hs-test-deps/node_modules ./scripts/check.sh --strict"
-  fi
-else
-  echo "  未发现 jsdom 浮窗测试，跳过"
+HAS_JSDOM=0
+if node -e "require.resolve('jsdom')" >/dev/null 2>&1; then
+  HAS_JSDOM=1
+elif [[ "$STRICT" -eq 1 ]]; then
+  echo "[FAIL] 严格模式/CI 下未检测到 jsdom，禁止跳过浮窗 DOM 单测。" >&2
+  echo "       可执行: npm --prefix /tmp/hs-test-deps install --no-save --ignore-scripts jsdom@29.1.1 && NODE_PATH=/tmp/hs-test-deps/node_modules ./scripts/check.sh --strict" >&2
+  exit 1
 fi
 
-# [7/8] Python 单元测试（按文件独立进程执行，防止模块全局状态串扰）
-step "[7/8] Python 单元测试"
+SKIPPED_JSDOM=0
+for tfile in "${NODE_TESTS[@]}"; do
+  echo "  -> node --test $tfile"
+  if [[ "$HAS_JSDOM" -eq 1 ]]; then
+    node --test "$tfile"
+  else
+    TEST_OUT="$TMP_WORK/node-test.out"
+    if node --test "$tfile" >"$TEST_OUT" 2>&1; then
+      cat "$TEST_OUT"
+    elif grep -qE "Cannot find (module|package) 'jsdom'" "$TEST_OUT" \
+      && grep -qE "pass 0$" "$TEST_OUT" \
+      && grep -qE "fail 1$" "$TEST_OUT"; then
+      SKIPPED_JSDOM=$((SKIPPED_JSDOM + 1))
+      echo "  [SKIP] $tfile 需要 jsdom（本地未安装，CI 将强制执行）"
+    else
+      cat "$TEST_OUT"
+      exit 1
+    fi
+  fi
+done
+
+if [[ "$SKIPPED_JSDOM" -gt 0 ]]; then
+  echo "  [提示] 已跳过 ${SKIPPED_JSDOM} 个依赖 jsdom 的测试；如需本地全跑："
+  echo "         npm --prefix /tmp/hs-test-deps install --no-save --ignore-scripts jsdom@29.1.1 && NODE_PATH=/tmp/hs-test-deps/node_modules ./scripts/check.sh --strict"
+fi
+
+# [6/7] Python 单元测试（按文件独立进程执行，防止模块全局状态串扰）
+step "[6/7] Python 单元测试"
 
 PY_TEST_LIST="$TMP_WORK/python-tests.list"
 python3 "$VERIFY_PY" discover-tests python > "$PY_TEST_LIST"
@@ -207,8 +207,8 @@ for tfile in "${PY_TEST_FILES[@]}"; do
   python3 -m unittest discover -s "$tdir" -p "$tname" -v
 done
 
-# [8/8] 隔离环境新用户主链路 + 脱敏诊断承诺冒烟测试
-step "[8/8] 隔离环境新用户主链路与脱敏烟测 (CLI + install.sh --dry-run)"
+# [7/7] 隔离环境新用户主链路 + 脱敏诊断承诺冒烟测试
+step "[7/7] 隔离环境新用户主链路与脱敏烟测 (CLI + install.sh --dry-run)"
 
 ISO_STUDIO="$TMP_WORK/studio-home"
 ISO_GEMINI="$TMP_WORK/fake-gemini"

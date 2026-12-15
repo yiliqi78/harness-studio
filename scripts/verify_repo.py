@@ -473,169 +473,11 @@ def scan_privacy(root: pathlib.Path, files: Iterable[str] | None = None) -> tupl
     return scanned, hits
 
 
-_REGEX_PRECEDING_CHARS = set("=(,:!&|?[;{}\n+-*%^~<>")
-_REGEX_PRECEDING_KEYWORDS = {"return", "case", "throw", "in", "of", "typeof", "void", "delete", "new", "else", "do"}
-
-
-def _strip_js_comments(src: str) -> str:
-    """状态机剔除 JS 注释（正确跳过字符串、嵌套 ${...} 模板字符串与正则字面量）。"""
-    out: list[str] = []
-    n = len(src)
-    i = 0
-    last_sig = "\n"
-    last_word = ""
-    tpl_brace_stack: list[int] = []
-
-    def consume_template() -> None:
-        nonlocal i, last_sig, last_word
-        while i < n:
-            c = src[i]
-            if c == "\\" and i + 1 < n:
-                out.append(c)
-                out.append(src[i + 1])
-                i += 2
-                continue
-            if c == "`":
-                out.append(c)
-                i += 1
-                last_sig = "`"
-                last_word = ""
-                return
-            if c == "$" and i + 1 < n and src[i + 1] == "{":
-                out.append("${")
-                i += 2
-                tpl_brace_stack.append(0)
-                last_sig = "{"
-                last_word = ""
-                return
-            out.append(c)
-            i += 1
-
-    while i < n:
-        ch = src[i]
-        nxt = src[i + 1] if i + 1 < n else ""
-
-        # 行注释
-        if ch == "/" and nxt == "/":
-            i += 2
-            while i < n and src[i] != "\n":
-                i += 1
-            continue
-
-        # 块注释
-        if ch == "/" and nxt == "*":
-            i += 2
-            while i < n and not (src[i] == "*" and i + 1 < n and src[i + 1] == "/"):
-                if src[i] == "\n":
-                    out.append("\n")
-                i += 1
-            i += 2
-            continue
-
-        # 模板字符串（支持 ${...} 表达式嵌套）
-        if ch == "`":
-            out.append(ch)
-            i += 1
-            consume_template()
-            continue
-
-        # 模板表达式花括号深度跟踪
-        if tpl_brace_stack:
-            if ch == "{":
-                tpl_brace_stack[-1] += 1
-                out.append(ch)
-                last_sig = "{"
-                last_word = ""
-                i += 1
-                continue
-            if ch == "}":
-                out.append(ch)
-                i += 1
-                if tpl_brace_stack[-1] > 0:
-                    tpl_brace_stack[-1] -= 1
-                    last_sig = "}"
-                    last_word = ""
-                else:
-                    tpl_brace_stack.pop()
-                    consume_template()
-                continue
-
-        # 单/双引号字符串字面量
-        if ch in ("'", '"'):
-            quote = ch
-            out.append(ch)
-            i += 1
-            while i < n:
-                c = src[i]
-                out.append(c)
-                if c == "\\" and i + 1 < n:
-                    out.append(src[i + 1])
-                    i += 2
-                    continue
-                i += 1
-                if c == quote:
-                    break
-            last_sig = quote
-            last_word = ""
-            continue
-
-        # 正则字面量（根据前一个有效 token 区分除法与正则）
-        if ch == "/" and (last_sig in _REGEX_PRECEDING_CHARS or last_word in _REGEX_PRECEDING_KEYWORDS):
-            out.append(ch)
-            i += 1
-            in_class = False
-            while i < n:
-                c = src[i]
-                out.append(c)
-                if c == "\\" and i + 1 < n:
-                    out.append(src[i + 1])
-                    i += 2
-                    continue
-                if c == "[":
-                    in_class = True
-                elif c == "]":
-                    in_class = False
-                elif c == "/" and not in_class:
-                    i += 1
-                    break
-                elif c == "\n":
-                    i += 1
-                    break
-                i += 1
-            last_sig = "/"
-            last_word = ""
-            continue
-
-        out.append(ch)
-        if ch.isalnum() or ch in ("_", "$"):
-            if last_sig.isalnum() or last_sig in ("_", "$"):
-                last_word += ch
-            else:
-                last_word = ch
-            last_sig = ch
-        elif not ch.isspace():
-            last_sig = ch
-            last_word = ""
-        elif ch == "\n":
-            if last_sig not in (")", "]", "}", "'", '"', "`") and not (last_sig.isalnum() or last_sig in ("_", "$")):
-                last_sig = "\n"
-        i += 1
-
-    return "".join(out)
-
-
-def discover_tests(root: pathlib.Path, files: Iterable[str] | None = None) -> tuple[dict[str, list[str]], list[str]]:
-    """基于 git 受控文件自动发现 Node 纯单测、jsdom 单测与 Python 单测。"""
+def discover_tests(root: pathlib.Path, files: Iterable[str] | None = None) -> dict[str, list[str]]:
+    """基于 git 受控文件自动发现 Node 与 Python 单测（不做脆弱的静态 JS 词法猜测）。"""
     file_list = list(files) if files is not None else list_repo_files(root)
-    pure_node: list[str] = []
-    jsdom_node: list[str] = []
+    node_tests: list[str] = []
     py_tests: list[str] = []
-    errors: list[str] = []
-
-    cjs_jsdom_rx = re.compile(
-        r"""(?:require|createRequire\s*\([^)]*\))\s*\(\s*['"]jsdom['"]\s*\)"""
-    )
-    esm_jsdom_rx = re.compile(r"""(?:from\s+['"]jsdom['"]|import\s*\(\s*['"]jsdom['"]\s*\))""")
 
     for rel in file_list:
         p = root / rel
@@ -651,30 +493,14 @@ def discover_tests(root: pathlib.Path, files: Iterable[str] | None = None) -> tu
 
         name = parts[-1]
         if name.endswith(".test.cjs") or name.endswith(".test.mjs"):
-            try:
-                raw_src = p.read_text(encoding="utf-8")
-            except UnicodeDecodeError as exc:
-                errors.append(f"{rel}: 无法以 UTF-8 读取测试文件: {exc}")
-                continue
-            code = _strip_js_comments(raw_src)
-            if esm_jsdom_rx.search(code):
-                # Node ESM 按规范忽略 NODE_PATH，隔离依赖模式下必挂，显式指引改用 createRequire / CJS
-                errors.append(
-                    f"{rel}: 检测到 ESM 方式加载 jsdom（Node ESM 不读取 NODE_PATH）。"
-                    "请改用 `.test.cjs` + `require('jsdom')` 或 `createRequire(import.meta.url)('jsdom')`。"
-                )
-            elif cjs_jsdom_rx.search(code):
-                jsdom_node.append(rel)
-            else:
-                pure_node.append(rel)
+            node_tests.append(rel)
         elif name.startswith("test_") and name.endswith(".py"):
             py_tests.append(rel)
 
     return {
-        "pure_node": pure_node,
-        "jsdom_node": jsdom_node,
+        "node": node_tests,
         "python": py_tests,
-    }, errors
+    }
 
 
 def assert_smoke(
@@ -789,15 +615,10 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     if cmd == "discover-tests":
-        if len(args) != 2 or args[1] not in {"pure_node", "jsdom_node", "python"}:
-            print("用法: verify_repo.py discover-tests <pure_node|jsdom_node|python>", file=sys.stderr)
+        if len(args) != 2 or args[1] not in {"node", "python"}:
+            print("用法: verify_repo.py discover-tests <node|python>", file=sys.stderr)
             return 2
-        found, errs = discover_tests(root)
-        if errs:
-            for e in errs:
-                print(f"  [FAIL] {e}", file=sys.stderr)
-            return 1
-        for item in found[args[1]]:
+        for item in discover_tests(root)[args[1]]:
             print(item)
         return 0
 
