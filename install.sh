@@ -13,7 +13,14 @@ WORKSPACE_ARG=""
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --dry-run) DRY_RUN=1; shift ;;
-    --workspace) WORKSPACE_ARG="${2:-}"; shift 2 ;;
+    --workspace)
+      if [[ $# -lt 2 || -z "${2:-}" ]]; then
+        echo "[FAIL] --workspace 需要指定一个工作区目录路径。" >&2
+        exit 1
+      fi
+      WORKSPACE_ARG="$2"
+      shift 2
+      ;;
     -h|--help)
       echo "用法: ./install.sh [--dry-run] [--workspace <工作区路径>]"
       exit 0
@@ -78,11 +85,87 @@ if [[ "$NODE_OK" -eq 0 ]]; then
   exit 1
 fi
 
+if [[ "$PY_OK" -eq 0 ]]; then
+  echo "$PY_MSG"
+  echo "  提示：若本机已安装新版 Python，请先检查 PATH（如 which -a python3）；否则可按需安装 Python >= 3.10。"
+  echo
+fi
+
 # 2. Run built-in Environment Doctor
 echo "[1/4] 正在检测你的本地 Antigravity 环境与适配度..."
 node "$REPO/tools/cli.mjs" doctor || true
 
 if [[ "$DRY_RUN" -eq 1 ]]; then
+  display_path() {
+    local p="$1"
+    if [[ "$p" == "$HOME" ]]; then
+      echo "~"
+    elif [[ "$p" == "$HOME/"* ]]; then
+      echo "~/${p#"$HOME"/}"
+    else
+      echo "$p"
+    fi
+  }
+
+  CLI_BIN="$HOME/.local/bin/harness-studio"
+  if [[ -e "$CLI_BIN" || -L "$CLI_BIN" ]]; then
+    CLI_ACTION="将更新包装脚本（已存在）"
+  else
+    CLI_ACTION="将新建可执行包装脚本"
+  fi
+
+  STUDIO_CFG_INFO="$(
+    REPO_ENV="$REPO" WORKSPACE_ENV="$WORKSPACE_ARG" node --input-type=module -e '
+      import path from "node:path";
+      import { pathToFileURL } from "node:url";
+      const cfgMod = await import(pathToFileURL(path.join(process.env.REPO_ENV, "plugin", "src", "config.mjs")).href);
+      const cfgPath = cfgMod.resolveConfigPath();
+      const wsDir = process.env.WORKSPACE_ENV
+        ? cfgMod.expandHome(process.env.WORKSPACE_ENV)
+        : cfgMod.loadConfig().workspaceDir;
+      process.stdout.write(cfgPath + "\n" + wsDir + "\n");
+    '
+  )"
+  CFG_PATH="$(printf '%s\n' "$STUDIO_CFG_INFO" | sed -n '1p')"
+  WS_PATH="$(printf '%s\n' "$STUDIO_CFG_INFO" | sed -n '2p')"
+
+  if [[ -f "$CFG_PATH" ]]; then
+    CFG_ACTION="已存在，将保留现有配置并按需补全字段"
+  else
+    CFG_ACTION="将新建配置文件"
+  fi
+  if [[ -d "$WS_PATH" ]]; then
+    WS_ACTION="已存在，仅补齐缺失模板文件（不覆盖已有文件）"
+  else
+    WS_ACTION="将新建标准角色基座目录与示例角色"
+  fi
+
+  PLUGINS_LINK="$HOME/.gemini/config/plugins/harness-studio"
+  if [[ ! -d "$HOME/.gemini" ]]; then
+    PLUGIN_ACTION="未发现 ~/.gemini 目录，将跳过挂载（请先打开一次 Antigravity 桌面端）"
+  elif [[ -e "$PLUGINS_LINK" && ! -L "$PLUGINS_LINK" ]]; then
+    PLUGIN_ACTION="已存在独立目录，将自动跳过以保护原目录"
+  elif [[ -L "$PLUGINS_LINK" ]]; then
+    CUR_TARGET="$(readlink "$PLUGINS_LINK" || true)"
+    PLUGIN_ACTION="已是软链（当前指向 $(display_path "$CUR_TARGET")），将更新指向当前仓库 plugin/"
+  else
+    PLUGIN_ACTION="将新建软链指向当前仓库 plugin/"
+  fi
+
+  echo "--------------------------------------------------"
+  echo "  正式安装预计改动清单（仅预演，实际未写入任何文件）"
+  echo "--------------------------------------------------"
+  echo "  1. 命令行入口: $(display_path "$CLI_BIN")"
+  echo "     -> $CLI_ACTION"
+  echo "  2. 配置文件:   $(display_path "$CFG_PATH")"
+  echo "     -> $CFG_ACTION"
+  echo "     工作区目录: $(display_path "$WS_PATH")"
+  echo "     -> $WS_ACTION"
+  echo "  3. 插件挂载:   $(display_path "$PLUGINS_LINK")"
+  echo "     -> $PLUGIN_ACTION"
+  echo
+  echo "  不会改动: ~/.gemini/GEMINI.md、~/.gemini/config/GEMINI.md、团队公共 Harness 及已有旧插件数据目录。"
+  echo "--------------------------------------------------"
   echo "[DRY-RUN] 预演模式结束，未修改本机任何文件。"
   exit 0
 fi
