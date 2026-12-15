@@ -14,7 +14,7 @@ while [[ $# -gt 0 ]]; do
   case "$1" in
     --dry-run) DRY_RUN=1; shift ;;
     --workspace)
-      if [[ $# -lt 2 || -z "${2:-}" ]]; then
+      if [[ $# -lt 2 || -z "${2:-}" || "$2" =~ ^[[:space:]]*$ || "$2" == -* ]]; then
         echo "[FAIL] --workspace 需要指定一个工作区目录路径。" >&2
         exit 1
       fi
@@ -44,10 +44,16 @@ if ! command -v node >/dev/null 2>&1; then
   NODE_OK=0
   NODE_MSG="[FAIL] 未检测到 Node.js（需要 >= 22）。"
 else
-  NODE_MAJOR="$(node -p 'parseInt(process.versions.node.split(".")[0], 10)' 2>/dev/null || echo 0)"
+  if ! NODE_MAJOR="$(node -e 'process.stdout.write(process.versions.node.split(".")[0])' 2>/dev/null)"; then
+    NODE_MAJOR=0
+  fi
+  if [[ ! "$NODE_MAJOR" =~ ^[0-9]+$ ]]; then
+    NODE_MAJOR=0
+  fi
   if [[ "$NODE_MAJOR" -lt 22 ]]; then
     NODE_OK=0
-    NODE_MSG="[FAIL] 当前 Node.js 为 $(node -v)，Harness Studio 需要 Node.js >= 22。"
+    NODE_RAW="$(node -v 2>&1 | sed -n '1p' || true)"
+    NODE_MSG="[FAIL] 当前 Node.js 为 ${NODE_RAW:-不可用}，Harness Studio 需要 Node.js >= 22。"
   fi
 fi
 
@@ -57,12 +63,20 @@ if ! command -v python3 >/dev/null 2>&1; then
   PY_OK=0
   PY_MSG="[WARN] 未检测到 python3（核心模块需要 Python >= 3.10）。"
 else
-  PY_VER="$(python3 -c 'import sys; print(f"{sys.version_info.major}.{sys.version_info.minor}")' 2>/dev/null || echo "0.0")"
-  PY_MAJOR="${PY_VER%%.*}"
-  PY_MINOR="${PY_VER#*.}"
-  if [[ "${PY_MAJOR:-0}" -lt 3 || ( "${PY_MAJOR:-0}" -eq 3 && "${PY_MINOR:-0}" -lt 10 ) ]]; then
+  if ! PY_VER="$(python3 -c 'import sys; print(f"{sys.version_info.major}.{sys.version_info.minor}")' 2>/dev/null)"; then
+    PY_VER="0.0"
+  fi
+  if [[ "$PY_VER" =~ ^([0-9]+)\.([0-9]+)$ ]]; then
+    PY_MAJOR="${BASH_REMATCH[1]}"
+    PY_MINOR="${BASH_REMATCH[2]}"
+  else
+    PY_MAJOR=0
+    PY_MINOR=0
+  fi
+  if [[ "$PY_MAJOR" -lt 3 || ( "$PY_MAJOR" -eq 3 && "$PY_MINOR" -lt 10 ) ]]; then
     PY_OK=0
-    PY_MSG="[WARN] 当前 python3 为 $(python3 --version 2>&1)，核心模块需要 Python >= 3.10（macOS 自带常为 3.9）。"
+    PY_RAW="$(python3 --version 2>&1 | sed -n '1p' || true)"
+    PY_MSG="[WARN] 当前 python3 为 ${PY_RAW:-不可用}，核心模块需要 Python >= 3.10（macOS 自带常为 3.9）。"
   fi
 fi
 
@@ -98,12 +112,15 @@ node "$REPO/tools/cli.mjs" doctor || true
 if [[ "$DRY_RUN" -eq 1 ]]; then
   display_path() {
     local p="$1"
-    if [[ "$p" == "$HOME" ]]; then
-      echo "~"
-    elif [[ "$p" == "$HOME/"* ]]; then
-      echo "~/${p#"$HOME"/}"
+    local home_norm="${HOME%/}"
+    if [[ -n "$home_norm" && ( "$p" == "$home_norm" || "$p" == "$home_norm/" ) ]]; then
+      printf '%s\n' "~"
+    elif [[ -n "$home_norm" && "$p" == "$home_norm/"* ]]; then
+      local rel="${p#"$home_norm/"}"
+      while [[ "$rel" == /* ]]; do rel="${rel#/}"; done
+      printf '~/%s\n' "$rel"
     else
-      echo "$p"
+      printf '%s\n' "$p"
     fi
   }
 
@@ -120,17 +137,21 @@ if [[ "$DRY_RUN" -eq 1 ]]; then
       import { pathToFileURL } from "node:url";
       const cfgMod = await import(pathToFileURL(path.join(process.env.REPO_ENV, "plugin", "src", "config.mjs")).href);
       const cfgPath = cfgMod.resolveConfigPath();
-      const wsDir = process.env.WORKSPACE_ENV
-        ? cfgMod.expandHome(process.env.WORKSPACE_ENV)
-        : cfgMod.loadConfig().workspaceDir;
-      process.stdout.write(cfgPath + "\n" + wsDir + "\n");
+      const existingWs = cfgMod.expandHome(cfgMod.loadConfig().workspaceDir);
+      const wsDir = cfgMod.expandHome(process.env.WORKSPACE_ENV || existingWs);
+      process.stdout.write(cfgPath + "\n" + wsDir + "\n" + existingWs + "\n");
     '
   )"
   CFG_PATH="$(printf '%s\n' "$STUDIO_CFG_INFO" | sed -n '1p')"
   WS_PATH="$(printf '%s\n' "$STUDIO_CFG_INFO" | sed -n '2p')"
+  EXISTING_WS_PATH="$(printf '%s\n' "$STUDIO_CFG_INFO" | sed -n '3p')"
 
   if [[ -f "$CFG_PATH" ]]; then
-    CFG_ACTION="已存在，将保留现有配置并按需补全字段"
+    if [[ -n "$WORKSPACE_ARG" && "$WS_PATH" != "$EXISTING_WS_PATH" ]]; then
+      CFG_ACTION="已存在，将更新 workspaceDir 并保留其余配置"
+    else
+      CFG_ACTION="已存在，将保留现有配置并按需补全字段"
+    fi
   else
     CFG_ACTION="将新建配置文件"
   fi
