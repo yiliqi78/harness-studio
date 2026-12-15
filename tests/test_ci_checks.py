@@ -243,6 +243,26 @@ class TestContractsAndDiscovery(unittest.TestCase):
             _, esm_errs = verify_repo.discover_tests(root, ["tests/bad_esm.test.mjs"])
             self.assertTrue(any("NODE_PATH" in e for e in esm_errs), esm_errs)
 
+            # 推荐写法 createRequire(import.meta.url)('jsdom') 必须准确归入 jsdom_node
+            (root / "tests" / "good_esm_dom.test.mjs").write_text(
+                "import { createRequire } from 'node:module';\n"
+                "const { JSDOM } = createRequire(import.meta.url)('jsdom');\n",
+                encoding="utf-8",
+            )
+            # 嵌套 HTML 模板字符串 + ${...} 内注释不得触发误判或失步
+            (root / "tests" / "nested_tpl.test.mjs").write_text(
+                "const html = `<div>${items.map(x => `<span>${x}</span>`).join('')}</div>`;\n"
+                "// import { JSDOM } from 'jsdom'\n"
+                "const html2 = `<div>${\n  // do not require('jsdom') here\n  render()\n}</div>`;\n",
+                encoding="utf-8",
+            )
+            disc2, errs2 = verify_repo.discover_tests(
+                root, ["tests/good_esm_dom.test.mjs", "tests/nested_tpl.test.mjs"]
+            )
+            self.assertEqual(errs2, [])
+            self.assertEqual(disc2["jsdom_node"], ["tests/good_esm_dom.test.mjs"])
+            self.assertEqual(disc2["pure_node"], ["tests/nested_tpl.test.mjs"])
+
 
 class TestSmokeAssertions(unittest.TestCase):
     def test_smoke_pass_and_home_leak_rejection(self) -> None:

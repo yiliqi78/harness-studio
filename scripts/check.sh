@@ -52,7 +52,8 @@ done
 
 export PYTHONDONTWRITEBYTECODE=1
 
-TMP_WORK="$(mktemp -d "${TMPDIR:-/tmp}/harness-studio-check.XXXXXX")"
+TMP_BASE="${TMPDIR:-/tmp}"
+TMP_WORK="$(mktemp -d "${TMP_BASE%/}/harness-studio-check.XXXXXX")"
 cleanup() {
   rm -rf "$TMP_WORK"
 }

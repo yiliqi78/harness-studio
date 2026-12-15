@@ -400,12 +400,23 @@ def check_contracts(root: pathlib.Path, files: Iterable[str] | None = None) -> t
 
     for rel in manifest_files:
         parts = pathlib.PurePosixPath(rel).parts
+        if not parts:
+            continue
         p = root / rel
         if len(parts) == 4 and parts[0] == "modules" and parts[2] == "plugin" and parts[3] == "plugin.json":
             data = _load_json_dict(p, rel, errors)
             if data is not None and not data.get("name"):
                 errors.append(f"{rel} 缺少 name 字段")
-        elif parts[-1] == "sidecar.json":
+        elif (
+            (len(parts) == 4 and parts[0] == "plugin" and parts[1] == "sidecars" and parts[3] == "sidecar.json")
+            or (
+                len(parts) == 6
+                and parts[0] == "modules"
+                and parts[2] == "plugin"
+                and parts[3] == "sidecars"
+                and parts[5] == "sidecar.json"
+            )
+        ):
             data = _load_json_dict(p, rel, errors)
             if data is not None and (not data.get("command") or not isinstance(data.get("args"), list)):
                 errors.append(f"{rel} 缺少合法 command / args 字段")
@@ -467,12 +478,38 @@ _REGEX_PRECEDING_KEYWORDS = {"return", "case", "throw", "in", "of", "typeof", "v
 
 
 def _strip_js_comments(src: str) -> str:
-    """状态机剔除 JS 注释（正确跳过字符串、模板字符串与正则字面量中的 // /* ' \"）。"""
+    """状态机剔除 JS 注释（正确跳过字符串、嵌套 ${...} 模板字符串与正则字面量）。"""
     out: list[str] = []
     n = len(src)
     i = 0
     last_sig = "\n"
     last_word = ""
+    tpl_brace_stack: list[int] = []
+
+    def consume_template() -> None:
+        nonlocal i, last_sig, last_word
+        while i < n:
+            c = src[i]
+            if c == "\\" and i + 1 < n:
+                out.append(c)
+                out.append(src[i + 1])
+                i += 2
+                continue
+            if c == "`":
+                out.append(c)
+                i += 1
+                last_sig = "`"
+                last_word = ""
+                return
+            if c == "$" and i + 1 < n and src[i + 1] == "{":
+                out.append("${")
+                i += 2
+                tpl_brace_stack.append(0)
+                last_sig = "{"
+                last_word = ""
+                return
+            out.append(c)
+            i += 1
 
     while i < n:
         ch = src[i]
@@ -495,8 +532,36 @@ def _strip_js_comments(src: str) -> str:
             i += 2
             continue
 
-        # 字符串字面量（' / " / `）
-        if ch in ("'", '"', "`"):
+        # 模板字符串（支持 ${...} 表达式嵌套）
+        if ch == "`":
+            out.append(ch)
+            i += 1
+            consume_template()
+            continue
+
+        # 模板表达式花括号深度跟踪
+        if tpl_brace_stack:
+            if ch == "{":
+                tpl_brace_stack[-1] += 1
+                out.append(ch)
+                last_sig = "{"
+                last_word = ""
+                i += 1
+                continue
+            if ch == "}":
+                out.append(ch)
+                i += 1
+                if tpl_brace_stack[-1] > 0:
+                    tpl_brace_stack[-1] -= 1
+                    last_sig = "}"
+                    last_word = ""
+                else:
+                    tpl_brace_stack.pop()
+                    consume_template()
+                continue
+
+        # 单/双引号字符串字面量
+        if ch in ("'", '"'):
             quote = ch
             out.append(ch)
             i += 1
@@ -567,7 +632,9 @@ def discover_tests(root: pathlib.Path, files: Iterable[str] | None = None) -> tu
     py_tests: list[str] = []
     errors: list[str] = []
 
-    cjs_jsdom_rx = re.compile(r"""require\s*\(\s*['"]jsdom['"]\s*\)""")
+    cjs_jsdom_rx = re.compile(
+        r"""(?:require|createRequire\s*\([^)]*\))\s*\(\s*['"]jsdom['"]\s*\)"""
+    )
     esm_jsdom_rx = re.compile(r"""(?:from\s+['"]jsdom['"]|import\s*\(\s*['"]jsdom['"]\s*\))""")
 
     for rel in file_list:
