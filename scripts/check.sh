@@ -51,6 +51,8 @@ while [[ $# -gt 0 ]]; do
 done
 
 export PYTHONDONTWRITEBYTECODE=1
+unset FORCE_COLOR
+export NO_COLOR=1
 
 TMP_BASE="${TMPDIR:-/tmp}"
 TMP_WORK="$(mktemp -d "${TMP_BASE%/}/harness-studio-check.XXXXXX")"
