@@ -51,7 +51,7 @@ HARNESS_STUDIO_HOME=/tmp/hs-dev node tools/cli.mjs status
    ```
    如需在本地一并跑完依赖 `jsdom` 的浮窗 DOM 测试（与 CI 严格模式完全一致）：
    ```bash
-   npm --prefix /tmp/hs-test-deps install --no-save jsdom@29
+   npm --prefix /tmp/hs-test-deps install --no-save --ignore-scripts jsdom@29.1.1
    NODE_PATH=/tmp/hs-test-deps/node_modules ./scripts/check.sh --strict
    ```
 

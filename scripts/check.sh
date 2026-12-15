@@ -2,9 +2,9 @@
 # Harness Studio — 统一质量与业务契约校验脚本（本地与 GitHub Actions CI 共用）
 #
 # 用法:
-#   ./scripts/check.sh                # 本地完整校验（若无 jsdom 则自动跳过浮窗 DOM 测试并提示）
-#   ./scripts/check.sh --strict       # 严格模式（缺 jsdom 直接失败；CI=true 时自动开启）
-#   ./scripts/check.sh --base <ref>   # 指定 git 基准提交用于 git diff --check（CI PR/Push 使用）
+#   ./scripts/check.sh                             # 本地完整校验（若无 jsdom 则自动跳过浮窗 DOM 测试并提示）
+#   ./scripts/check.sh --strict                    # 严格模式（缺 jsdom 直接失败；CI=true 时自动开启）
+#   ./scripts/check.sh --base <ref> [--head <ref>] # 指定 git 基准/目标提交用于 git diff --check（CI 使用）
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -15,6 +15,7 @@ if [[ "${CI:-}" == "true" || "${CI:-}" == "1" ]]; then
   STRICT=1
 fi
 BASE_REF=""
+HEAD_REF="HEAD"
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -26,6 +27,14 @@ while [[ $# -gt 0 ]]; do
       BASE_REF="${2:-}"
       if [[ -z "$BASE_REF" ]]; then
         echo "[FAIL] --base 需要提供一个 git ref 或 commit SHA" >&2
+        exit 2
+      fi
+      shift 2
+      ;;
+    --head)
+      HEAD_REF="${2:-}"
+      if [[ -z "$HEAD_REF" ]]; then
+        echo "[FAIL] --head 需要提供一个 git ref 或 commit SHA" >&2
         exit 2
       fi
       shift 2
@@ -71,44 +80,51 @@ fi
 python3 -c 'import sys; assert sys.version_info >= (3, 10), f"Python 需要 >= 3.10，当前为 {sys.version}"'
 echo "  Runtime: node $(node -v), $(python3 --version)"
 
+# 使用 git ls-files -z 统一获取所有已跟踪 + 未忽略的新文件（避免跳过 .github/ 或误扫 .gitignore 临时目录，并正确处理中文路径）
 sh_count=0
-while IFS= read -r sh_file; do
-  bash -n "$sh_file"
-  sh_count=$((sh_count + 1))
-done < <(find . -not -path '*/.git*' -not -path '*/node_modules/*' -name '*.sh' | sort)
-echo "  Shell syntax OK: ${sh_count} files"
-
 js_count=0
-while IFS= read -r js_file; do
-  node --check "$js_file"
-  js_count=$((js_count + 1))
-done < <(find . -not -path '*/.git*' -not -path '*/node_modules/*' \( -name '*.js' -o -name '*.cjs' -o -name '*.mjs' \) | sort)
+while IFS= read -r -d '' rel_file; do
+  [[ -f "$rel_file" && ! -L "$rel_file" ]] || continue
+  case "$rel_file" in
+    *.sh)
+      bash -n "$rel_file"
+      sh_count=$((sh_count + 1))
+      ;;
+    *.js|*.cjs|*.mjs)
+      node --check "$rel_file"
+      js_count=$((js_count + 1))
+      ;;
+  esac
+done < <(git ls-files -z --cached --others --exclude-standard)
+echo "  Shell syntax OK: ${sh_count} files"
 echo "  JS/CJS/MJS syntax OK: ${js_count} files"
 
 python3 - <<'PY'
 import json
 import pathlib
-import sys
+import subprocess
 
 root = pathlib.Path(".")
-ignore_parts = {".git", "node_modules", "__pycache__"}
-
-py_files = sorted(
-    p for p in root.rglob("*.py")
-    if not any(part in ignore_parts for part in p.parts)
+raw = subprocess.check_output(
+    ["git", "ls-files", "-z", "--cached", "--others", "--exclude-standard"],
 )
-for p in py_files:
-    src = p.read_text(encoding="utf-8")
-    compile(src, str(p), "exec")
-print(f"  Python syntax OK: {len(py_files)} files")
+files = [f for f in raw.decode("utf-8").split("\x00") if f]
 
-json_files = sorted(
-    p for p in root.rglob("*.json")
-    if not any(part in ignore_parts for part in p.parts)
-)
-for p in json_files:
-    json.loads(p.read_text(encoding="utf-8"))
-print(f"  JSON syntax OK: {len(json_files)} files")
+py_count = 0
+json_count = 0
+for rel in sorted(files):
+    p = root / rel
+    if p.is_symlink() or not p.is_file():
+        continue
+    if p.suffix == ".py":
+        compile(p.read_text(encoding="utf-8"), str(p), "exec")
+        py_count += 1
+    elif p.suffix == ".json":
+        json.loads(p.read_text(encoding="utf-8"))
+        json_count += 1
+
+print(f"  Python syntax OK: {py_count} files")
+print(f"  JSON syntax OK: {json_count} files")
 PY
 
 # ---------------------------------------------------------------------------
@@ -125,15 +141,49 @@ import sys
 root = pathlib.Path(".")
 errors = []
 
+def check_skill_frontmatter(path: pathlib.Path, expected_name: str = "") -> None:
+    if not path.is_file():
+        errors.append(f"缺少技能文件: {path}")
+        return
+    txt = path.read_text(encoding="utf-8").lstrip("\ufeff").replace("\r\n", "\n")
+    m = re.match(r"^---\n([\s\S]*?)\n---(?:\n|$)", txt)
+    if not m:
+        errors.append(f"{path} 缺少合法 YAML frontmatter（需以 --- 包裹）")
+        return
+    fm = m.group(1)
+    name_m = re.search(r"(?m)^name:\s*(\S+)\s*$", fm)
+    desc_m = re.search(
+        r"(?m)^description:\s*(?:\S+|[|>][+-]?\s*\n[ \t]+\S+|\n[ \t]+\S+)",
+        fm,
+    )
+    if not name_m:
+        errors.append(f"{path} frontmatter 缺少 name 字段")
+    elif expected_name and name_m.group(1).strip("\"'") != expected_name:
+        errors.append(
+            f"{path} frontmatter name ({name_m.group(1)}) 与目录名 ({expected_name}) 不一致"
+        )
+    if not desc_m:
+        errors.append(f"{path} frontmatter 缺少非空 description 字段")
+
 catalog_path = root / "config" / "catalog.json"
 plugin_json_path = root / "plugin" / "plugin.json"
 agents_md_path = root / "plugin" / "rules" / "AGENTS.md"
 
 catalog = json.loads(catalog_path.read_text(encoding="utf-8"))
 plugin_meta = json.loads(plugin_json_path.read_text(encoding="utf-8"))
-agents_md = agents_md_path.read_text(encoding="utf-8")
+agents_md = agents_md_path.read_text(encoding="utf-8").replace("\r\n", "\n")
 
-# 1. 根插件与套件版本号对齐 + logo 文件存在
+# 解析 plugin/rules/AGENTS.md 中的 Markdown 路由表行（按行校验，避免跨行错位/端口互换）
+agents_table_rows = []
+for line in agents_md.splitlines():
+    stripped = line.strip()
+    if not (stripped.startswith("|") and stripped.endswith("|")):
+        continue
+    cells = [c.strip() for c in stripped.strip("|").split("|")]
+    if len(cells) >= 4 and not all(re.fullmatch(r":?-{3,}:?", c) for c in cells):
+        agents_table_rows.append(cells)
+
+# 1. 根插件与套件版本号对齐 + logo 文件 + 根技能 frontmatter
 if catalog.get("version") != plugin_meta.get("version"):
     errors.append(
         f"版本号漂移: config/catalog.json ({catalog.get('version')}) != plugin/plugin.json ({plugin_meta.get('version')})"
@@ -143,11 +193,9 @@ logo_rel = plugin_meta.get("logo")
 if not logo_rel or not (root / "plugin" / logo_rel).is_file():
     errors.append(f"plugin/plugin.json logo 缺失: {logo_rel}")
 
-root_skill = root / "plugin" / "skills" / "harness-studio" / "SKILL.md"
-if not root_skill.is_file() or not root_skill.read_text(encoding="utf-8").strip():
-    errors.append("缺少根技能文件: plugin/skills/harness-studio/SKILL.md")
+check_skill_frontmatter(root / "plugin" / "skills" / "harness-studio" / "SKILL.md", "harness-studio")
 
-# 2. 校验 catalog.json 全部模块声明、端口唯一性、文件存在性及 AGENTS.md 路由对齐
+# 2. 校验 catalog.json 全部模块声明、端口唯一性、文件存在性及 AGENTS.md 同行路由对齐
 seen_ids = set()
 seen_ports = {}
 modules = catalog.get("modules") or []
@@ -184,27 +232,33 @@ for mod in modules:
         cli_rel = backend.get("cli")
         if not cli_rel or not (root / cli_rel).is_file():
             errors.append(f"模块 {mid} 声明的 backend.cli 不存在: {cli_rel}")
+        check_skill_frontmatter(root / "plugin" / "skills" / mid / "SKILL.md", mid)
 
-        # 业务契约：有后端服务的角色模块必须配套根插件 SKILL.md（含 name/description frontmatter）
-        skill_path = root / "plugin" / "skills" / mid / "SKILL.md"
-        if not skill_path.is_file():
-            errors.append(f"模块 {mid} 缺少汇聚技能文件: plugin/skills/{mid}/SKILL.md")
-        else:
-            skill_txt = skill_path.read_text(encoding="utf-8")
-            if not re.search(r"^---\s*\n[\s\S]*?\bname:\s*\S+[\s\S]*?\bdescription:\s*\S+[\s\S]*?\n---", skill_txt):
-                errors.append(f"plugin/skills/{mid}/SKILL.md 缺少合法 frontmatter (name / description)")
-
-    # 业务契约：catalog 里的 @@唤醒词、personaPath、端口必须与 plugin/rules/AGENTS.md 路由表对齐
+    # 业务契约：catalog 里的 @@唤醒词、personaPath、端口必须同时落在 AGENTS.md 同一路由表行内
     triggers = mod.get("triggers") or []
     if triggers:
-        for trig in triggers:
-            if trig not in agents_md:
-                errors.append(f"唤醒词漂移: {mid} 的 {trig} 未出现在 plugin/rules/AGENTS.md")
-        persona_rel = mod.get("personaPath")
-        if persona_rel and persona_rel not in agents_md:
-            errors.append(f"人格入口漂移: {mid} 的 {persona_rel} 未出现在 plugin/rules/AGENTS.md")
-        if port is not None and f"`{port}`" not in agents_md:
-            errors.append(f"路由端口漂移: {mid} 的端口 {port} 未出现在 plugin/rules/AGENTS.md")
+        persona_rel = mod.get("personaPath") or ""
+        matching_rows = [
+            row for row in agents_table_rows
+            if persona_rel and f"`{persona_rel}`" in row[2]
+        ]
+        if len(matching_rows) != 1:
+            errors.append(
+                f"路由表漂移: {mid} 的人格入口 `{persona_rel}` 在 plugin/rules/AGENTS.md 路由表中匹配到 {len(matching_rows)} 行（应为 1 行）"
+            )
+        else:
+            row = matching_rows[0]
+            trigger_cell, port_cell = row[0], row[3]
+            row_triggers = set(re.findall(r"`([^`]+)`", trigger_cell))
+            for trig in triggers:
+                if trig not in row_triggers:
+                    errors.append(
+                        f"唤醒词漂移: {mid} 的 `{trig}` 未出现在 plugin/rules/AGENTS.md 对应路由行 ({trigger_cell})"
+                    )
+            if port is not None and f"`{port}`" not in port_cell:
+                errors.append(
+                    f"路由端口漂移: {mid} 的端口 `{port}` 未出现在 plugin/rules/AGENTS.md 对应路由行 ({port_cell})"
+                )
 
 # 3. 校验各模块 plugin.json / sidecar.json 与主题 pack.json 必填字段
 for pj in sorted(root.glob("modules/*/plugin/plugin.json")):
@@ -213,7 +267,7 @@ for pj in sorted(root.glob("modules/*/plugin/plugin.json")):
         errors.append(f"{pj} 缺少 name 字段")
 
 for sj in sorted(root.rglob("sidecar.json")):
-    if ".git" in sj.parts:
+    if any(part in {".git", "node_modules"} for part in sj.parts):
         continue
     data = json.loads(sj.read_text(encoding="utf-8"))
     if not data.get("command") or not isinstance(data.get("args"), list):
@@ -242,7 +296,7 @@ if errors:
 
 print(
     f"  Contract OK: {len(modules)} modules, {len(seen_ports)} unique ports, "
-    f"AGENTS.md triggers/ports aligned, {len(sample_roles)} starter sample role(s)"
+    f"AGENTS.md row-level triggers/ports aligned, {len(sample_roles)} starter sample role(s)"
 )
 PY
 
@@ -258,10 +312,10 @@ import subprocess
 import sys
 
 root = pathlib.Path(".")
-tracked = subprocess.check_output(
-    ["git", "ls-files", "--cached", "--others", "--exclude-standard"],
-    text=True,
-).splitlines()
+raw = subprocess.check_output(
+    ["git", "ls-files", "-z", "--cached", "--others", "--exclude-standard"],
+)
+tracked = [f for f in raw.decode("utf-8").split("\x00") if f]
 
 # 允许文档与测试固件中的合成占位用户名，拒绝真实本机用户名
 PLACEHOLDER_USERS = {
@@ -277,17 +331,23 @@ BINARY_EXTS = {
 PATH_PATTERNS = [
     ("mac_user_path", re.compile(r"/Users/" + r"([A-Za-z0-9._-]+)")),
     ("linux_home_path", re.compile(r"/home/" + r"([A-Za-z0-9._-]+)")),
-    ("win_user_path", re.compile(r"[A-Za-z]:\\Users\\" + r"([A-Za-z0-9._-]+)")),
+    ("win_user_path", re.compile(r"[A-Za-z]:(?:\\\\|\\|/)Users(?:\\\\|\\|/)" + r"([A-Za-z0-9._-]+)")),
 ]
 
 SECRET_PATTERNS = [
-    ("feishu_chat_id", re.compile(r"\boc_" + r"[0-9a-f]{16,}\b")),
-    ("feishu_open_id", re.compile(r"\bou_" + r"[0-9a-f]{16,}\b")),
-    ("feishu_app_id", re.compile(r"\bcli_" + r"[0-9a-f]{12,}\b")),
-    ("api_token", re.compile(
-        r"\b(?:sk-" + r"[A-Za-z0-9]{20,}|ghp_" + r"[A-Za-z0-9]{20,}|github_pat_" + r"[A-Za-z0-9_]{20,}|AIza" + r"[0-9A-Za-z_-]{35})\b"
+    ("feishu_chat_id", re.compile(r"\boc_" + r"[0-9a-f]{16,}\b", re.IGNORECASE)),
+    ("feishu_open_id", re.compile(r"\bou_" + r"[0-9a-f]{16,}\b", re.IGNORECASE)),
+    ("feishu_app_id", re.compile(r"\bcli_" + r"[0-9a-f]{12,}\b", re.IGNORECASE)),
+    ("feishu_webhook", re.compile(
+        r"open\.(?:feishu\.cn|larksuite\.com)/open-apis/bot/v2/hook/" + r"[0-9a-f-]{16,}",
+        re.IGNORECASE,
     )),
-    ("private_key", re.compile(r"-----BEGIN " + r"(?:RSA |EC |OPENSSH )?PRIVATE KEY-----")),
+    ("api_token", re.compile(
+        r"\b(?:sk-" + r"[A-Za-z0-9_-]{20,}|ghp_" + r"[A-Za-z0-9]{20,}|github_pat_" + r"[A-Za-z0-9_]{20,}|AIza" + r"[0-9A-Za-z_-]{35}|xox[baprs]-" + r"[A-Za-z0-9-]{10,})\b"
+    )),
+    ("private_key", re.compile(
+        r"-----BEGIN " + r"(?:RSA |DSA |EC |OPENSSH |ENCRYPTED )?PRIVATE KEY-----"
+    )),
 ]
 
 hits = []
@@ -295,7 +355,7 @@ scanned = 0
 
 for rel in tracked:
     p = root / rel
-    if not p.is_file() or p.suffix.lower() in BINARY_EXTS:
+    if p.is_symlink() or not p.is_file() or p.suffix.lower() in BINARY_EXTS:
         continue
     try:
         text = p.read_text(encoding="utf-8")
@@ -318,7 +378,7 @@ if hits:
         print(f"    - {h}", file=sys.stderr)
     sys.exit(1)
 
-print(f"  Privacy scan OK: {scanned} tracked text files clean")
+print(f"  Privacy scan OK: {scanned} text files clean (including non-ASCII paths)")
 PY
 
 # ---------------------------------------------------------------------------
@@ -327,11 +387,12 @@ PY
 step "[4/8] Git Diff 空白与冲突标记检查 (git diff --check)"
 
 if [[ -n "$BASE_REF" ]]; then
-  if git rev-parse --verify "${BASE_REF}^{commit}" >/dev/null 2>&1; then
-    git diff --check "${BASE_REF}...HEAD"
-    echo "  git diff --check ${BASE_REF}...HEAD OK"
+  if git rev-parse --verify "${BASE_REF}^{commit}" >/dev/null 2>&1 \
+    && git rev-parse --verify "${HEAD_REF}^{commit}" >/dev/null 2>&1; then
+    git diff --check "${BASE_REF}...${HEAD_REF}"
+    echo "  git diff --check ${BASE_REF}...${HEAD_REF} OK"
   else
-    echo "  [WARN] 基准提交 ${BASE_REF} 不可解析，回退为工作区检查"
+    echo "  [WARN] 提交区间 ${BASE_REF}...${HEAD_REF} 不可解析，回退为工作区检查"
     git diff --check
     git diff --cached --check
   fi
@@ -356,7 +417,7 @@ PURE_NODE_TESTS=()
 JSDOM_NODE_TESTS=()
 
 while IFS= read -r tfile; do
-  if grep -qE "require\(['\"]jsdom['\"]\)|from ['\"]jsdom['\"]" "$tfile"; then
+  if grep -qE "require\(['\"]jsdom['\"]\)" "$tfile"; then
     JSDOM_NODE_TESTS+=("$tfile")
   else
     PURE_NODE_TESTS+=("$tfile")
@@ -387,12 +448,12 @@ if [[ "$TOTAL_JSDOM" -gt 0 ]]; then
     done
   elif [[ "$STRICT" -eq 1 ]]; then
     echo "[FAIL] 严格模式/CI 下缺少 jsdom，无法运行 ${TOTAL_JSDOM} 项浮窗 DOM 测试。" >&2
-    echo "       可执行: npm --prefix /tmp/hs-test-deps install --no-save jsdom@29 && NODE_PATH=/tmp/hs-test-deps/node_modules ./scripts/check.sh --strict" >&2
+    echo "       可执行: npm --prefix /tmp/hs-test-deps install --no-save --ignore-scripts jsdom@29.1.1 && NODE_PATH=/tmp/hs-test-deps/node_modules ./scripts/check.sh --strict" >&2
     exit 1
   else
     echo "  [SKIP] 本地未检测到 jsdom，已跳过 ${TOTAL_JSDOM} 项浮窗 DOM 测试（CI 将强制执行）。"
     echo "         如需本地补跑，运行："
-    echo "         npm --prefix /tmp/hs-test-deps install --no-save jsdom@29 && NODE_PATH=/tmp/hs-test-deps/node_modules ./scripts/check.sh --strict"
+    echo "         npm --prefix /tmp/hs-test-deps install --no-save --ignore-scripts jsdom@29.1.1 && NODE_PATH=/tmp/hs-test-deps/node_modules ./scripts/check.sh --strict"
   fi
 else
   echo "  未发现 jsdom 浮窗测试，跳过"
@@ -404,11 +465,11 @@ fi
 step "[7/8] Python 单元测试"
 
 PY_TEST_DIRS=()
-if [[ -d "tests" ]] && find tests -maxdepth 1 -type f -name 'test_*.py' | grep -q .; then
+if [[ -d "tests" && -n "$(find tests -maxdepth 1 -type f -name 'test_*.py')" ]]; then
   PY_TEST_DIRS+=("tests")
 fi
 while IFS= read -r tdir; do
-  if find "$tdir" -maxdepth 1 -type f -name 'test_*.py' | grep -q .; then
+  if [[ -n "$(find "$tdir" -maxdepth 1 -type f -name 'test_*.py')" ]]; then
     PY_TEST_DIRS+=("$tdir")
   fi
 done < <(find modules -maxdepth 2 -type d -name 'tests' 2>/dev/null | sort)
@@ -458,7 +519,7 @@ run_iso node tools/cli.mjs diagnostic > "$DIAG_MD"
 run_iso node tools/cli.mjs feedback --title "ci-smoke" --out "$FEEDBACK_MD" >/dev/null
 
 DRY_OUT="$(run_iso ./install.sh --dry-run)"
-echo "$DRY_OUT" | grep -q '\[DRY-RUN\]' || {
+grep -q '\[DRY-RUN\]' <<<"$DRY_OUT" || {
   echo "[FAIL] ./install.sh --dry-run 未输出 [DRY-RUN] 标记" >&2
   exit 1
 }
