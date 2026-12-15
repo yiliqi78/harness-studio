@@ -39,6 +39,13 @@ function resolveAppDataDir(platform = process.platform, homeDir = os.homedir(), 
   return env.XDG_CONFIG_HOME || path.join(homeDir, '.config');
 }
 
+function parseValidPort(raw) {
+  const s = String(raw ?? '').trim();
+  if (!/^\d+$/.test(s)) return null;
+  const p = Number.parseInt(s, 10);
+  return Number.isInteger(p) && p > 0 && p <= 65535 ? p : null;
+}
+
 function resolvePortFile(env = process.env, platform = process.platform, homeDir = os.homedir()) {
   const explicit = String(env.HARNESS_STUDIO_PORT_FILE || env.AGY_PORT_FILE || '').trim();
   if (explicit) return path.resolve(explicit);
@@ -48,7 +55,7 @@ function resolvePortFile(env = process.env, platform = process.platform, homeDir
 export function detectAntigravityProcess(platform = process.platform) {
   try {
     if (platform === 'darwin' || platform === 'linux') {
-      const pgrepArgs = platform === 'darwin' ? ['-x', 'Antigravity'] : ['-ix', 'antigravity'];
+      const pgrepArgs = platform === 'darwin' ? ['-x', 'Antigravity'] : ['-i', '^antigravity'];
       const out = execFileSync('pgrep', pgrepArgs, {
         encoding: 'utf8',
         timeout: 2000,
@@ -67,7 +74,13 @@ export function detectAntigravityProcess(platform = process.platform) {
     }
     return null;
   } catch (err) {
-    if (err && typeof err.status === 'number' && err.status === 1 && (platform === 'darwin' || platform === 'linux')) {
+    if (
+      err &&
+      typeof err.status === 'number' &&
+      err.status === 1 &&
+      (platform === 'darwin' || platform === 'linux') &&
+      !String(err.stderr || '').trim()
+    ) {
       return false;
     }
     return null;
@@ -141,37 +154,44 @@ export function evaluateCdpCheck({ cdpPort, portSource, cdpProbe, antigravityRun
 
 function probeCdp(port, timeoutMs = 1500) {
   return new Promise((resolve) => {
-    if (!port) {
-      resolve({ reachable: false, targets: 0, workbenchTargets: 0, error: 'no_port' });
+    const validPort = parseValidPort(port);
+    if (!validPort) {
+      resolve({ reachable: false, targets: 0, workbenchTargets: 0, error: port ? 'invalid_port' : 'no_port' });
       return;
     }
-    const req = http.get(
-      { hostname: '127.0.0.1', port: Number(port), path: '/json/list', timeout: timeoutMs },
-      (res) => {
-        const chunks = [];
-        res.on('data', (c) => chunks.push(c));
-        res.on('end', () => {
-          try {
-            const list = JSON.parse(Buffer.concat(chunks).toString('utf8'));
-            const arr = Array.isArray(list) ? list : [];
-            const wb = arr.filter((t) => {
-              if (!t || t.type !== 'page' || !t.webSocketDebuggerUrl) return false;
-              const u = String(t.url || '').toLowerCase();
-              const title = String(t.title || '');
-              return (
-                u.startsWith('app://') ||
-                u.startsWith('vscode-file://') ||
-                /\bantigravity\b/i.test(title) ||
-                /antigravity|workbench/i.test(u)
-              );
-            });
-            resolve({ reachable: true, targets: arr.length, workbenchTargets: wb.length, error: null });
-          } catch (err) {
-            resolve({ reachable: false, targets: 0, workbenchTargets: 0, error: String(err.message || err) });
-          }
-        });
-      },
-    );
+    let req;
+    try {
+      req = http.get(
+        { hostname: '127.0.0.1', port: validPort, path: '/json/list', timeout: timeoutMs },
+        (res) => {
+          const chunks = [];
+          res.on('data', (c) => chunks.push(c));
+          res.on('end', () => {
+            try {
+              const list = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+              const arr = Array.isArray(list) ? list : [];
+              const wb = arr.filter((t) => {
+                if (!t || t.type !== 'page' || !t.webSocketDebuggerUrl) return false;
+                const u = String(t.url || '').toLowerCase();
+                const title = String(t.title || '');
+                return (
+                  u.startsWith('app://') ||
+                  u.startsWith('vscode-file://') ||
+                  /\bantigravity\b/i.test(title) ||
+                  /antigravity|workbench/i.test(u)
+                );
+              });
+              resolve({ reachable: true, targets: arr.length, workbenchTargets: wb.length, error: null });
+            } catch (err) {
+              resolve({ reachable: false, targets: 0, workbenchTargets: 0, error: String(err.message || err) });
+            }
+          });
+        },
+      );
+    } catch (err) {
+      resolve({ reachable: false, targets: 0, workbenchTargets: 0, error: err?.code || String(err?.message || err) });
+      return;
+    }
     req.on('timeout', () => {
       req.destroy();
       resolve({ reachable: false, targets: 0, workbenchTargets: 0, error: 'timeout' });
@@ -325,14 +345,14 @@ export async function runDoctor(opts = {}) {
   if (!geminiExists) score -= 15;
 
   // 5. CDP / DevToolsActivePort
-  const portFile = resolvePortFile(env, platform);
-  let cdpPort = env.AGY_CDP_PORT ? Number.parseInt(String(env.AGY_CDP_PORT), 10) : null;
+  const portFile = resolvePortFile(env, platform, opts.homeDir || os.homedir());
+  let cdpPort = parseValidPort(env.AGY_CDP_PORT);
   let portSource = cdpPort ? 'env:AGY_CDP_PORT' : '';
   if (!cdpPort && fs.existsSync(portFile)) {
     try {
       const firstLine = fs.readFileSync(portFile, 'utf8').split(/\r?\n/)[0]?.trim();
-      const parsed = Number.parseInt(firstLine, 10);
-      if (Number.isInteger(parsed) && parsed > 0 && parsed <= 65535) {
+      const parsed = parseValidPort(firstLine);
+      if (parsed) {
         cdpPort = parsed;
         portSource = sanitizePath(portFile);
       }

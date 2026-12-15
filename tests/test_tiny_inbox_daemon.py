@@ -83,6 +83,22 @@ class TestTinyInboxDaemonCli(unittest.TestCase):
         self.assertEqual(rc, 0)
         mocked_run.assert_called_once_with(port=28765)
 
+    def test_resolve_daemon_port_handles_env_and_validation(self) -> None:
+        self.assertEqual(agent_inbox._resolve_daemon_port(0), 0)
+        self.assertEqual(agent_inbox._resolve_daemon_port(28765), 28765)
+        with self.assertRaises(ValueError):
+            agent_inbox._resolve_daemon_port(70000)
+        with self.assertRaises(ValueError):
+            agent_inbox._resolve_daemon_port(-1)
+        with mock.patch.dict(os.environ, {"INBOX_API_PORT": ""}, clear=False):
+            self.assertEqual(agent_inbox._resolve_daemon_port(None), agent_inbox.inbox_api.DEFAULT_PORT)
+        with mock.patch.dict(os.environ, {"INBOX_API_PORT": "abc"}, clear=False):
+            self.assertEqual(agent_inbox._resolve_daemon_port(None), agent_inbox.inbox_api.DEFAULT_PORT)
+        with mock.patch.dict(os.environ, {"INBOX_API_PORT": "70000"}, clear=False):
+            self.assertEqual(agent_inbox._resolve_daemon_port(None), agent_inbox.inbox_api.DEFAULT_PORT)
+        with mock.patch.dict(os.environ, {"INBOX_API_PORT": "28765"}, clear=False):
+            self.assertEqual(agent_inbox._resolve_daemon_port(None), 28765)
+
 
 class TestTinyInboxLarkHotStop(unittest.TestCase):
     def setUp(self) -> None:
@@ -129,11 +145,11 @@ class TestTinyInboxLarkHotStop(unittest.TestCase):
         agent_inbox.CONFIG_PATH = self.orig_config_path
         self.tmp_dir.cleanup()
 
-    def _run_hot_stop_scenario(self, disable_key: str) -> None:
+    def _run_hot_stop_scenario(self, disable_key: str, fake_bin: Path | None = None) -> None:
         cfg_box = {
             "lark": {
                 "enabled": True,
-                "bin": str(self.fake_lark),
+                "bin": str(fake_bin or self.fake_lark),
                 "event_ws_enabled": True,
                 "watcher_enabled": False,
             }
@@ -144,6 +160,8 @@ class TestTinyInboxLarkHotStop(unittest.TestCase):
             args=(stop_event, lambda: cfg_box, 0.1),
             daemon=True,
         )
+        wrapper_pid = 0
+        child_pid = 0
         worker.start()
         try:
             self.assertTrue(_wait_until(lambda: self.pid_file.exists(), timeout=5.0), "fake lark-cli did not start")
@@ -158,7 +176,7 @@ class TestTinyInboxLarkHotStop(unittest.TestCase):
             cfg_box["lark"][disable_key] = False
 
             self.assertTrue(
-                _wait_until(lambda: (not _pid_alive(wrapper_pid)) and (not _pid_alive(child_pid)), timeout=5.0),
+                _wait_until(lambda: (not _pid_alive(wrapper_pid)) and (not _pid_alive(child_pid)), timeout=8.0),
                 f"lark-cli process tree did not stop after disabling {disable_key}",
             )
 
@@ -185,6 +203,13 @@ class TestTinyInboxLarkHotStop(unittest.TestCase):
         finally:
             stop_event.set()
             worker.join(timeout=5.0)
+            sigkill = getattr(signal, "SIGKILL", signal.SIGTERM)
+            for pid in (child_pid, wrapper_pid):
+                if pid > 0 and _pid_alive(pid):
+                    try:
+                        os.kill(pid, sigkill)
+                    except OSError:
+                        pass
             self.assertFalse(worker.is_alive())
 
     def test_hot_stops_process_tree_when_lark_enabled_turns_false(self) -> None:
@@ -192,6 +217,30 @@ class TestTinyInboxLarkHotStop(unittest.TestCase):
 
     def test_hot_stops_process_tree_when_event_ws_enabled_turns_false(self) -> None:
         self._run_hot_stop_scenario("event_ws_enabled")
+
+    def test_hot_stop_escalates_sigkill_when_grandchild_ignores_sigterm(self) -> None:
+        stubborn_lark = self.tmp_path / "stubborn-lark-cli.py"
+        stubborn_lark.write_text(
+            f"#!{sys.executable}\n"
+            "import json, os, signal, subprocess, sys, time\n"
+            f"pid_file = {str(self.pid_file)!r}\n"
+            "child = subprocess.Popen([\n"
+            "    sys.executable, '-c',\n"
+            "    'import signal, time; signal.signal(signal.SIGTERM, signal.SIG_IGN); time.sleep(60)',\n"
+            "])\n"
+            "tmp_pid = pid_file + '.tmp'\n"
+            "with open(tmp_pid, 'w', encoding='utf-8') as f:\n"
+            "    json.dump({'wrapper': os.getpid(), 'child': child.pid}, f)\n"
+            "os.replace(tmp_pid, pid_file)\n"
+            "sys.stdout.write(json.dumps({'ready': True}) + '\\n')\n"
+            "sys.stdout.flush()\n"
+            "signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))\n"
+            "while True:\n"
+            "    time.sleep(0.5)\n",
+            encoding="utf-8",
+        )
+        stubborn_lark.chmod(stubborn_lark.stat().st_mode | stat.S_IXUSR)
+        self._run_hot_stop_scenario("enabled", fake_bin=stubborn_lark)
 
 
 if __name__ == "__main__":

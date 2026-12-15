@@ -137,6 +137,68 @@ test('runDoctor integrates antigravityRunning detection when CDP is unavailable'
   }
 });
 
+test('runDoctor ignores invalid or out-of-range AGY_CDP_PORT and falls back to DevToolsActivePort without throwing', async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'hs-doctor-badport-'));
+  try {
+    const portFile = path.join(tmpDir, 'DevToolsActivePort');
+    fs.writeFileSync(portFile, '54321\n/devtools/browser/test\n', 'utf8');
+    for (const badEnvPort of ['99999', '-1', 'abc', '9222foo']) {
+      let probedPort = null;
+      const report = await runDoctor({
+        env: {
+          ...process.env,
+          HARNESS_STUDIO_HOME: path.join(tmpDir, 'studio'),
+          HARNESS_STUDIO_PORT_FILE: portFile,
+          AGY_CDP_PORT: badEnvPort,
+        },
+        platform: 'darwin',
+        probeCdp: async (port) => {
+          probedPort = port;
+          return { reachable: true, targets: 1, workbenchTargets: 1, error: null };
+        },
+        detectAntigravityRunning: () => true,
+        probePortInUse: async () => false,
+      });
+      assert.equal(probedPort, 54321, `AGY_CDP_PORT=${badEnvPort} should fall back to DevToolsActivePort`);
+      assert.equal(report.environment.cdpPort, 54321);
+      assert.equal(report.checks.find((c) => c.id === 'antigravity_cdp')?.status, 'pass');
+    }
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('runDoctor forwards opts.homeDir when resolving default DevToolsActivePort', async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'hs-doctor-homedir-'));
+  try {
+    const portDir = path.join(tmpDir, 'Library', 'Application Support', 'Antigravity');
+    fs.mkdirSync(portDir, { recursive: true });
+    fs.writeFileSync(path.join(portDir, 'DevToolsActivePort'), '55555\n', 'utf8');
+    let probedPort = null;
+    const report = await runDoctor({
+      env: {
+        ...process.env,
+        HARNESS_STUDIO_HOME: path.join(tmpDir, 'studio'),
+        HARNESS_STUDIO_PORT_FILE: '',
+        AGY_PORT_FILE: '',
+        AGY_CDP_PORT: '',
+      },
+      homeDir: tmpDir,
+      platform: 'darwin',
+      probeCdp: async (port) => {
+        probedPort = port;
+        return { reachable: true, targets: 1, workbenchTargets: 1, error: null };
+      },
+      detectAntigravityRunning: () => true,
+      probePortInUse: async () => false,
+    });
+    assert.equal(probedPort, 55555);
+    assert.equal(report.environment.cdpPort, 55555);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
 test('CLI status prints CDP warning hint when DevToolsActivePort is missing', () => {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'hs-cli-status-'));
   try {
