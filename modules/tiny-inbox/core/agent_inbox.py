@@ -2153,73 +2153,84 @@ def ingest_lark_ws_event(obj: dict[str, Any], cfg: dict[str, Any]) -> int:
     return added
 
 
+def _is_valid_pid(pid: Any) -> bool:
+    return isinstance(pid, int) and not isinstance(pid, bool) and pid > 0
+
+
 def _pgid_alive(pgid: int | None) -> bool:
-    if os.name != "posix" or not isinstance(pgid, int) or pgid <= 0:
+    if os.name != "posix" or not _is_valid_pid(pgid):
         return False
     try:
         os.killpg(pgid, 0)
         return True
-    except ProcessLookupError:
-        return False
-    except PermissionError:
-        return True
     except OSError:
+        # ProcessLookupError: group exited; PermissionError: foreign/reused group we cannot signal
         return False
 
 
 def _signal_process_tree(
-    proc: subprocess.Popen[Any] | None,
+    proc: subprocess.Popen[Any],
     sig: int,
     fallback_method: str,
     pgid: int | None = None,
 ) -> None:
-    target_pgid = pgid
-    if target_pgid is None and proc is not None:
-        pid = getattr(proc, "pid", None)
-        if isinstance(pid, int) and pid > 0:
-            target_pgid = pid
-    if os.name == "posix" and isinstance(target_pgid, int) and target_pgid > 0:
+    if os.name == "posix" and _is_valid_pid(pgid):
         try:
-            os.killpg(target_pgid, sig)
+            os.killpg(pgid, sig)
             return
         except OSError:
             pass
-    if proc is not None:
-        with contextlib.suppress(OSError):
-            getattr(proc, fallback_method)()
+    with contextlib.suppress(OSError):
+        getattr(proc, fallback_method)()
 
 
-def _terminate_process_tree(
-    proc: subprocess.Popen[Any] | None,
-    timeout: float = 3.0,
-    owned_pgid: int | None = None,
-) -> None:
-    """Terminate a child process and its POSIX process group cleanly."""
-    proc_alive = proc is not None and proc.poll() is None
-    group_alive = _pgid_alive(owned_pgid)
-    if not proc_alive and not group_alive:
-        return
+class _ManagedProcess:
+    """Single-owner lifecycle wrapper for a spawned child process and its POSIX process group."""
 
-    _signal_process_tree(proc, signal.SIGTERM, "terminate", pgid=owned_pgid)
-    deadline = time.monotonic() + max(0.05, float(timeout))
-    if proc is not None and proc.poll() is None:
-        with contextlib.suppress(subprocess.TimeoutExpired):
-            proc.wait(timeout=max(0.0, deadline - time.monotonic()))
-    while owned_pgid is not None and _pgid_alive(owned_pgid) and time.monotonic() < deadline:
-        time.sleep(0.05)
+    def __init__(self, proc: subprocess.Popen[Any], owned_pgid: int | None = None) -> None:
+        self.proc = proc
+        self.owned_pgid = owned_pgid if (os.name == "posix" and _is_valid_pid(owned_pgid)) else None
+        self._lock = threading.Lock()
+        self._cleaned = False
 
-    still_alive = (proc is not None and proc.poll() is None) or _pgid_alive(owned_pgid)
-    if not still_alive:
-        return
+    def is_alive(self) -> bool:
+        with self._lock:
+            if self._cleaned:
+                return False
+            return self.proc.poll() is None or _pgid_alive(self.owned_pgid)
 
-    sigkill = getattr(signal, "SIGKILL", signal.SIGTERM)
-    _signal_process_tree(proc, sigkill, "kill", pgid=owned_pgid)
-    if proc is not None and proc.poll() is None:
-        with contextlib.suppress(OSError, subprocess.SubprocessError):
-            proc.wait(timeout=2)
-    kill_deadline = time.monotonic() + 1.0
-    while owned_pgid is not None and _pgid_alive(owned_pgid) and time.monotonic() < kill_deadline:
-        time.sleep(0.05)
+    def terminate(self, timeout: float = 3.0) -> None:
+        """Idempotently terminate the child and its owned POSIX process group at most once."""
+        with self._lock:
+            if self._cleaned:
+                return
+            try:
+                proc_alive = self.proc.poll() is None
+                group_alive = _pgid_alive(self.owned_pgid)
+                if not proc_alive and not group_alive:
+                    return
+
+                _signal_process_tree(self.proc, signal.SIGTERM, "terminate", pgid=self.owned_pgid)
+                deadline = time.monotonic() + max(0.05, float(timeout))
+                if self.proc.poll() is None:
+                    with contextlib.suppress(subprocess.TimeoutExpired):
+                        self.proc.wait(timeout=max(0.0, deadline - time.monotonic()))
+                while _pgid_alive(self.owned_pgid) and time.monotonic() < deadline:
+                    time.sleep(0.05)
+
+                if self.proc.poll() is not None and not _pgid_alive(self.owned_pgid):
+                    return
+
+                sigkill = getattr(signal, "SIGKILL", signal.SIGTERM)
+                _signal_process_tree(self.proc, sigkill, "kill", pgid=self.owned_pgid)
+                if self.proc.poll() is None:
+                    with contextlib.suppress(OSError, subprocess.SubprocessError):
+                        self.proc.wait(timeout=2)
+                kill_deadline = time.monotonic() + 1.0
+                while _pgid_alive(self.owned_pgid) and time.monotonic() < kill_deadline:
+                    time.sleep(0.05)
+            finally:
+                self._cleaned = True
 
 
 def lark_event_watch_loop(
@@ -2235,14 +2246,7 @@ def lark_event_watch_loop(
     idle_wait = min(10.0, poll_interval * 5.0)
 
     state_lock = threading.Lock()
-    terminate_lock = threading.Lock()
-    active_state: dict[str, Any] = {"proc": None, "pgid": None, "ws_done": None}
-
-    def _terminate_expected(expected_proc: subprocess.Popen[Any] | None, expected_pgid: int | None) -> None:
-        if expected_proc is None and expected_pgid is None:
-            return
-        with terminate_lock:
-            _terminate_process_tree(expected_proc, owned_pgid=expected_pgid)
+    active_state: dict[str, Any] = {"managed": None, "ws_done": None}
 
     def _stop_watcher() -> None:
         fired = stop_event.wait()
@@ -2250,183 +2254,191 @@ def lark_event_watch_loop(
             return
         with state_lock:
             ws_done_ref = active_state["ws_done"]
-            proc_ref = active_state["proc"]
-            pgid_ref = active_state["pgid"]
+            managed_ref = active_state["managed"]
         if ws_done_ref is not None:
             ws_done_ref.set()
-        _terminate_expected(proc_ref, pgid_ref)
+        if managed_ref is not None:
+            managed_ref.terminate()
 
-    threading.Thread(target=_stop_watcher, daemon=True).start()
+    stop_watcher = threading.Thread(target=_stop_watcher, daemon=True)
+    stop_watcher.start()
 
-    while not stop_event.is_set():
-        try:
-            cfg = cfg_loader()
-            lark_cfg = normalize_lark_config(cfg)
-        except Exception as exc:
-            log(f"[lark-ws] config load error: {exc}, retrying in {idle_wait}s")
-            stop_event.wait(idle_wait)
-            continue
-
-        if not lark_cfg["enabled"] or not lark_cfg["event_ws_enabled"]:
-            stop_event.wait(idle_wait)
-            continue
-
-        lark_bin = lark_cfg["bin"]
-        cmd = [lark_bin, "event", "consume", "im.message.receive_v1", "--as", "bot"]
-        proc: subprocess.Popen[str] | None = None
-        owned_pgid: int | None = None
-        retry_wait = 10
-        ws_done = threading.Event()
-        disabled_by_config = threading.Event()
-        config_watcher: threading.Thread | None = None
-        try:
-            # stdin=PIPE 保持永不 EOF，避免 event consume 提前退出；
-            # start_new_session 隔离进程组，关闭配置或退出时可整组清理 wrapper + 子进程。
-            proc = subprocess.Popen(
-                cmd,
-                stdin=subprocess.PIPE,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
-                text=True,
-                bufsize=1,
-                env=env,
-                start_new_session=(os.name == "posix"),
-            )
-            if (
-                os.name == "posix"
-                and isinstance(subprocess.Popen, type)
-                and isinstance(proc, subprocess.Popen)
-                and isinstance(proc.pid, int)
-                and proc.pid > 0
-            ):
-                owned_pgid = proc.pid
-            with state_lock:
-                active_state["proc"] = proc
-                active_state["pgid"] = owned_pgid
-                active_state["ws_done"] = ws_done
-            if stop_event.is_set():
-                _terminate_expected(proc, owned_pgid)
-                break
-
-            with inbox_lock():
-                st = _load_state_unlocked()
-                st.setdefault("health", {})["lark_ws"] = {
-                    "ok": True,
-                    "updated_at": now_str(),
-                    "updated_ts": int(time.time()),
-                    "detail": f"ws connecting (pid={proc.pid})",
-                    "external_conflict": False,
-                }
-                st["health"]["daemon_pid"] = os.getpid()
-                _save_state_unlocked(st)
-            log(f"[lark-ws] started event consume im.message.receive_v1 (pid={proc.pid})")
-
-            def _ws_config_watcher(watched_proc: subprocess.Popen[str], watched_pgid: int | None) -> None:
-                while not ws_done.wait(timeout=poll_interval):
-                    if stop_event.is_set():
-                        return
-                    if watched_proc.poll() is not None and not _pgid_alive(watched_pgid):
-                        return
-                    try:
-                        cur_lark = normalize_lark_config(cfg_loader())
-                    except Exception:
-                        continue
-                    if not cur_lark["enabled"] or not cur_lark["event_ws_enabled"]:
-                        disabled_by_config.set()
-                        log(f"[lark-ws] config disabled lark ws, stopping event consume (pid={watched_proc.pid})")
-                        _terminate_expected(watched_proc, watched_pgid)
-                        return
-
-            config_watcher = threading.Thread(target=_ws_config_watcher, args=(proc, owned_pgid), daemon=True)
-            config_watcher.start()
-
-            assert proc.stdout is not None
-            for raw_line in proc.stdout:
-                if stop_event.is_set() or disabled_by_config.is_set():
-                    break
-                line = raw_line.strip()
-                if not line:
-                    continue
-                obj = parse_first_json_object(line)
-                if not obj:
-                    continue
-                conflict_backoff = 300
-                cur_cfg = cfg_loader()
-                try:
-                    got = ingest_lark_ws_event(obj, cur_cfg)
-                except Exception as exc:
-                    log(f"[lark-ws] ingest error: {exc}")
-                    continue
-                if got:
-                    if should_trigger_local_watcher(cur_cfg):
-                        log(f"[lark-ws] realtime message ingested (+{got}), triggering watcher")
-                        trigger_watcher_async(cur_cfg)
-                    else:
-                        log(f"[lark-ws] realtime message ingested (+{got}), local watcher skipped (external bot / disabled)")
-
-            ws_done.set()
+    try:
+        while not stop_event.is_set():
             try:
-                ret = proc.wait(timeout=5)
-            except subprocess.TimeoutExpired:
-                _terminate_expected(proc, owned_pgid)
-                ret = proc.returncode if proc.returncode is not None else -15
-            if disabled_by_config.is_set():
-                update_health("lark_ws", True, "disabled by config")
-                retry_wait = 0
-            elif not stop_event.is_set():
-                stderr_tail = ""
-                if proc.stderr:
-                    stderr_tail = proc.stderr.read().strip()[-360:]
-                low = stderr_tail.lower()
-                is_external_conflict = ("remote event connection" in low) or ("already connected to this app" in low)
-                is_quota = str(LARK_QUOTA_ERROR_CODE) in stderr_tail
-                if is_external_conflict:
-                    retry_wait = conflict_backoff
-                    conflict_backoff = min(600, conflict_backoff * 2)
-                    detail = f"检测到已有机器人进程占用同一应用长连接，已退避 {retry_wait}s 并改由增量补查兜底（不重复回复）"
-                    log(f"[lark-ws] {detail}")
-                    with inbox_lock():
-                        st = _load_state_unlocked()
-                        st.setdefault("health", {})["lark_ws"] = {
-                            "ok": False,
-                            "updated_at": now_str(),
-                            "updated_ts": int(time.time()),
-                            "detail": detail,
-                            "external_conflict": True,
-                        }
-                        st["health"]["daemon_pid"] = os.getpid()
-                        _save_state_unlocked(st)
-                elif is_quota:
-                    retry_wait = 3600
-                    detail = f"长连接建连触发月额度限制({LARK_QUOTA_ERROR_CODE})，暂停重连 {retry_wait}s"
-                    log(f"[lark-ws] {detail}")
-                    update_health("lark_ws", False, detail)
-                else:
-                    detail = f"event consume exited code={ret}" + (f": {stderr_tail}" if stderr_tail else "")
-                    log(f"[lark-ws] {detail}, retrying in {retry_wait}s")
-                    update_health("lark_ws", False, detail)
-        except Exception as exc:
-            log(f"[lark-ws] error: {exc}, retrying in {retry_wait}s")
-            update_health("lark_ws", False, str(exc))
-        finally:
-            ws_done.set()
-            _terminate_expected(proc, owned_pgid)
-            with state_lock:
-                if active_state["proc"] is proc:
-                    active_state["proc"] = None
-                    active_state["pgid"] = None
-                if active_state["ws_done"] is ws_done:
-                    active_state["ws_done"] = None
-            if config_watcher is not None:
-                config_watcher.join(timeout=2)
-            if proc is not None:
-                for pipe in (proc.stdin, proc.stdout, proc.stderr):
-                    if pipe is not None:
-                        with contextlib.suppress(OSError):
-                            pipe.close()
+                cfg = cfg_loader()
+                lark_cfg = normalize_lark_config(cfg)
+            except Exception as exc:
+                log(f"[lark-ws] config load error: {exc}, retrying in {idle_wait}s")
+                stop_event.wait(idle_wait)
+                continue
 
-        if not stop_event.is_set() and retry_wait > 0:
-            stop_event.wait(retry_wait)
+            if not lark_cfg["enabled"] or not lark_cfg["event_ws_enabled"]:
+                stop_event.wait(idle_wait)
+                continue
+
+            lark_bin = lark_cfg["bin"]
+            cmd = [lark_bin, "event", "consume", "im.message.receive_v1", "--as", "bot"]
+            proc: subprocess.Popen[str] | None = None
+            managed: _ManagedProcess | None = None
+            retry_wait = 10
+            ws_done = threading.Event()
+            disabled_by_config = threading.Event()
+            config_watcher: threading.Thread | None = None
+            try:
+                # stdin=PIPE 保持永不 EOF，避免 event consume 提前退出；
+                # start_new_session 隔离进程组，关闭配置或退出时可整组清理 wrapper + 子进程。
+                proc = subprocess.Popen(
+                    cmd,
+                    stdin=subprocess.PIPE,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE,
+                    text=True,
+                    bufsize=1,
+                    env=env,
+                    start_new_session=(os.name == "posix"),
+                )
+                owned_pgid = (
+                    proc.pid
+                    if (
+                        os.name == "posix"
+                        and isinstance(subprocess.Popen, type)
+                        and isinstance(proc, subprocess.Popen)
+                        and _is_valid_pid(proc.pid)
+                    )
+                    else None
+                )
+                managed = _ManagedProcess(proc, owned_pgid=owned_pgid)
+                with state_lock:
+                    active_state["managed"] = managed
+                    active_state["ws_done"] = ws_done
+                if stop_event.is_set():
+                    managed.terminate()
+                    break
+
+                with inbox_lock():
+                    st = _load_state_unlocked()
+                    st.setdefault("health", {})["lark_ws"] = {
+                        "ok": True,
+                        "updated_at": now_str(),
+                        "updated_ts": int(time.time()),
+                        "detail": f"ws connecting (pid={proc.pid})",
+                        "external_conflict": False,
+                    }
+                    st["health"]["daemon_pid"] = os.getpid()
+                    _save_state_unlocked(st)
+                log(f"[lark-ws] started event consume im.message.receive_v1 (pid={proc.pid})")
+
+                def _ws_config_watcher(watched: _ManagedProcess) -> None:
+                    while not ws_done.wait(timeout=poll_interval):
+                        if stop_event.is_set() or not watched.is_alive():
+                            return
+                        try:
+                            cur_lark = normalize_lark_config(cfg_loader())
+                        except Exception:
+                            continue
+                        if not cur_lark["enabled"] or not cur_lark["event_ws_enabled"]:
+                            disabled_by_config.set()
+                            log(f"[lark-ws] config disabled lark ws, stopping event consume (pid={watched.proc.pid})")
+                            watched.terminate()
+                            return
+
+                config_watcher = threading.Thread(target=_ws_config_watcher, args=(managed,), daemon=True)
+                config_watcher.start()
+
+                assert proc.stdout is not None
+                for raw_line in proc.stdout:
+                    if stop_event.is_set() or disabled_by_config.is_set():
+                        break
+                    line = raw_line.strip()
+                    if not line:
+                        continue
+                    obj = parse_first_json_object(line)
+                    if not obj:
+                        continue
+                    conflict_backoff = 300
+                    cur_cfg = cfg_loader()
+                    try:
+                        got = ingest_lark_ws_event(obj, cur_cfg)
+                    except Exception as exc:
+                        log(f"[lark-ws] ingest error: {exc}")
+                        continue
+                    if got:
+                        if should_trigger_local_watcher(cur_cfg):
+                            log(f"[lark-ws] realtime message ingested (+{got}), triggering watcher")
+                            trigger_watcher_async(cur_cfg)
+                        else:
+                            log(f"[lark-ws] realtime message ingested (+{got}), local watcher skipped (external bot / disabled)")
+
+                ws_done.set()
+                try:
+                    ret = proc.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    managed.terminate()
+                    ret = proc.returncode if proc.returncode is not None else -15
+                # Clean up any surviving process-group descendants immediately before
+                # reading stderr or doing disk I/O (prevents stderr EOF hang and PGID reuse).
+                managed.terminate()
+                if disabled_by_config.is_set():
+                    update_health("lark_ws", True, "disabled by config")
+                    retry_wait = 0
+                elif not stop_event.is_set():
+                    stderr_tail = ""
+                    if proc.stderr:
+                        stderr_tail = proc.stderr.read().strip()[-360:]
+                    low = stderr_tail.lower()
+                    is_external_conflict = ("remote event connection" in low) or ("already connected to this app" in low)
+                    is_quota = str(LARK_QUOTA_ERROR_CODE) in stderr_tail
+                    if is_external_conflict:
+                        retry_wait = conflict_backoff
+                        conflict_backoff = min(600, conflict_backoff * 2)
+                        detail = f"检测到已有机器人进程占用同一应用长连接，已退避 {retry_wait}s 并改由增量补查兜底（不重复回复）"
+                        log(f"[lark-ws] {detail}")
+                        with inbox_lock():
+                            st = _load_state_unlocked()
+                            st.setdefault("health", {})["lark_ws"] = {
+                                "ok": False,
+                                "updated_at": now_str(),
+                                "updated_ts": int(time.time()),
+                                "detail": detail,
+                                "external_conflict": True,
+                            }
+                            st["health"]["daemon_pid"] = os.getpid()
+                            _save_state_unlocked(st)
+                    elif is_quota:
+                        retry_wait = 3600
+                        detail = f"长连接建连触发月额度限制({LARK_QUOTA_ERROR_CODE})，暂停重连 {retry_wait}s"
+                        log(f"[lark-ws] {detail}")
+                        update_health("lark_ws", False, detail)
+                    else:
+                        detail = f"event consume exited code={ret}" + (f": {stderr_tail}" if stderr_tail else "")
+                        log(f"[lark-ws] {detail}, retrying in {retry_wait}s")
+                        update_health("lark_ws", False, detail)
+            except Exception as exc:
+                log(f"[lark-ws] error: {exc}, retrying in {retry_wait}s")
+                update_health("lark_ws", False, str(exc))
+            finally:
+                ws_done.set()
+                if managed is not None:
+                    managed.terminate()
+                with state_lock:
+                    if active_state["managed"] is managed:
+                        active_state["managed"] = None
+                    if active_state["ws_done"] is ws_done:
+                        active_state["ws_done"] = None
+                if config_watcher is not None:
+                    config_watcher.join(timeout=2)
+                if proc is not None:
+                    for pipe in (proc.stdin, proc.stdout, proc.stderr):
+                        if pipe is not None:
+                            with contextlib.suppress(OSError):
+                                pipe.close()
+
+            if not stop_event.is_set() and retry_wait > 0:
+                stop_event.wait(retry_wait)
+    finally:
+        if stop_event.is_set():
+            stop_watcher.join(timeout=2)
 
 
 def imap_poll_loop(stop_event: threading.Event) -> None:

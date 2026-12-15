@@ -218,23 +218,48 @@ class TestTinyInboxLarkHotStop(unittest.TestCase):
     def test_hot_stops_process_tree_when_event_ws_enabled_turns_false(self) -> None:
         self._run_hot_stop_scenario("event_ws_enabled")
 
+    def test_managed_process_without_owned_pgid_never_calls_killpg_and_is_idempotent(self) -> None:
+        class FakeProc:
+            pid = 43210
+
+            def __init__(self) -> None:
+                self.terminated = 0
+                self.done = False
+
+            def poll(self):
+                return 0 if self.done else None
+
+            def terminate(self) -> None:
+                self.terminated += 1
+                self.done = True
+
+            def wait(self, timeout: float = 3.0) -> int:
+                return 0
+
+        fake = FakeProc()
+        managed = agent_inbox._ManagedProcess(fake, owned_pgid=None)
+        with mock.patch.object(agent_inbox.os, "killpg", side_effect=AssertionError("killpg must not be called")):
+            managed.terminate()
+            managed.terminate()
+        self.assertEqual(fake.terminated, 1)
+        self.assertFalse(managed.is_alive())
+
     def test_hot_stop_escalates_sigkill_when_grandchild_ignores_sigterm(self) -> None:
         stubborn_lark = self.tmp_path / "stubborn-lark-cli.py"
         stubborn_lark.write_text(
             f"#!{sys.executable}\n"
             "import json, os, signal, subprocess, sys, time\n"
             f"pid_file = {str(self.pid_file)!r}\n"
-            "child = subprocess.Popen([\n"
-            "    sys.executable, '-c',\n"
-            "    'import signal, time; signal.signal(signal.SIGTERM, signal.SIG_IGN); time.sleep(60)',\n"
-            "])\n"
+            "# Inherit SIG_IGN across fork+exec so child ignores SIGTERM immediately (no startup race)\n"
+            "signal.signal(signal.SIGTERM, signal.SIG_IGN)\n"
+            "child = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)'])\n"
+            "signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))\n"
             "tmp_pid = pid_file + '.tmp'\n"
             "with open(tmp_pid, 'w', encoding='utf-8') as f:\n"
             "    json.dump({'wrapper': os.getpid(), 'child': child.pid}, f)\n"
             "os.replace(tmp_pid, pid_file)\n"
             "sys.stdout.write(json.dumps({'ready': True}) + '\\n')\n"
             "sys.stdout.flush()\n"
-            "signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))\n"
             "while True:\n"
             "    time.sleep(0.5)\n",
             encoding="utf-8",
