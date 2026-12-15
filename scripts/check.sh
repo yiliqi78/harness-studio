@@ -79,6 +79,9 @@ fi
 python3 -c 'import sys; assert sys.version_info >= (3, 10), f"Python 需要 >= 3.10，当前为 {sys.version}"'
 echo "  Runtime: node $(node -v), $(python3 --version)"
 
+REPO_FILES_Z="$TMP_WORK/repo-files.z"
+git ls-files -z --cached --others --exclude-standard > "$REPO_FILES_Z"
+
 sh_count=0
 js_count=0
 while IFS= read -r -d '' rel_file; do
@@ -93,7 +96,7 @@ while IFS= read -r -d '' rel_file; do
       js_count=$((js_count + 1))
       ;;
   esac
-done < <(git ls-files -z --cached --others --exclude-standard)
+done < "$REPO_FILES_Z"
 echo "  Shell syntax OK: ${sh_count} files"
 echo "  JS/CJS/MJS syntax OK: ${js_count} files"
 python3 "$VERIFY_PY" syntax
@@ -134,10 +137,12 @@ fi
 # [5/8] Node 零依赖单元测试
 step "[5/8] Node 零依赖单元测试"
 
+PURE_NODE_LIST="$TMP_WORK/pure-node.list"
+python3 "$VERIFY_PY" discover-tests pure_node > "$PURE_NODE_LIST"
 PURE_NODE_TESTS=()
 while IFS= read -r tfile; do
   if [[ -n "$tfile" ]]; then PURE_NODE_TESTS+=("$tfile"); fi
-done < <(python3 "$VERIFY_PY" discover-tests pure_node)
+done < "$PURE_NODE_LIST"
 
 if [[ "${#PURE_NODE_TESTS[@]}" -eq 0 ]]; then
   echo "[FAIL] 未发现任何纯 Node 单元测试 (*.test.cjs / *.test.mjs)" >&2
@@ -152,10 +157,12 @@ done
 # [6/8] Node 浮窗 DOM 单元测试（依赖 jsdom）
 step "[6/8] Node 浮窗 DOM 测试 (jsdom)"
 
+JSDOM_NODE_LIST="$TMP_WORK/jsdom-node.list"
+python3 "$VERIFY_PY" discover-tests jsdom_node > "$JSDOM_NODE_LIST"
 JSDOM_NODE_TESTS=()
 while IFS= read -r tfile; do
   if [[ -n "$tfile" ]]; then JSDOM_NODE_TESTS+=("$tfile"); fi
-done < <(python3 "$VERIFY_PY" discover-tests jsdom_node)
+done < "$JSDOM_NODE_LIST"
 
 TOTAL_JSDOM="${#JSDOM_NODE_TESTS[@]}"
 if [[ "$TOTAL_JSDOM" -gt 0 ]]; then
@@ -180,10 +187,12 @@ fi
 # [7/8] Python 单元测试（按文件独立进程执行，防止模块全局状态串扰）
 step "[7/8] Python 单元测试"
 
+PY_TEST_LIST="$TMP_WORK/python-tests.list"
+python3 "$VERIFY_PY" discover-tests python > "$PY_TEST_LIST"
 PY_TEST_FILES=()
 while IFS= read -r tfile; do
   if [[ -n "$tfile" ]]; then PY_TEST_FILES+=("$tfile"); fi
-done < <(python3 "$VERIFY_PY" discover-tests python)
+done < "$PY_TEST_LIST"
 
 if [[ "${#PY_TEST_FILES[@]}" -eq 0 ]]; then
   echo "[FAIL] 未发现任何 Python 单元测试 (test_*.py)" >&2

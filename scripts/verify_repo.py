@@ -9,7 +9,9 @@ import pathlib
 import re
 import subprocess
 import sys
-from typing import Iterable
+from typing import Any, Iterable
+
+REPO_ROOT = pathlib.Path(__file__).resolve().parents[1]
 
 PLACEHOLDER_USERS = {
     "xxx", "test", "user", "username", "yourname", "your-name",
@@ -74,6 +76,21 @@ def list_repo_files(root: pathlib.Path) -> list[str]:
         cwd=str(root),
     )
     return sorted(f for f in raw.decode("utf-8", "surrogateescape").split("\x00") if f)
+
+
+def _load_json_dict(path: pathlib.Path, rel_label: str, errors: list[str]) -> dict[str, Any] | None:
+    if path.is_symlink() or not path.is_file():
+        errors.append(f"缺少必需清单文件: {rel_label}")
+        return None
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except Exception as exc:
+        errors.append(f"{rel_label} JSON 解析失败: {exc}")
+        return None
+    if not isinstance(data, dict):
+        errors.append(f"{rel_label} 顶层必须为 JSON 对象")
+        return None
+    return data
 
 
 def check_syntax(root: pathlib.Path, files: Iterable[str] | None = None) -> tuple[int, int, list[str]]:
@@ -222,7 +239,7 @@ def _parse_agents_routing_rows(agents_md: str) -> list[list[str]]:
     return rows
 
 
-def check_contracts(root: pathlib.Path) -> tuple[dict[str, int], list[str]]:
+def check_contracts(root: pathlib.Path, files: Iterable[str] | None = None) -> tuple[dict[str, int], list[str]]:
     """校验业务契约：catalog <-> plugin.json <-> AGENTS.md 双向路由 <-> PERSONA/SKILL/模板。"""
     errors: list[str] = []
     checked_skills: set[str] = set()
@@ -234,9 +251,18 @@ def check_contracts(root: pathlib.Path) -> tuple[dict[str, int], list[str]]:
         checked_skills.add(key)
         errors.extend(validate_skill_frontmatter(path, expected_name))
 
-    catalog = json.loads((root / "config" / "catalog.json").read_text(encoding="utf-8"))
-    plugin_meta = json.loads((root / "plugin" / "plugin.json").read_text(encoding="utf-8"))
-    agents_md = (root / "plugin" / "rules" / "AGENTS.md").read_text(encoding="utf-8")
+    catalog = _load_json_dict(root / "config" / "catalog.json", "config/catalog.json", errors)
+    plugin_meta = _load_json_dict(root / "plugin" / "plugin.json", "plugin/plugin.json", errors)
+    agents_path = root / "plugin" / "rules" / "AGENTS.md"
+    if not agents_path.is_file():
+        errors.append("缺少必需路由协议文件: plugin/rules/AGENTS.md")
+        agents_md = ""
+    else:
+        agents_md = agents_path.read_text(encoding="utf-8")
+
+    if catalog is None or plugin_meta is None or not agents_md:
+        return {"modules": 0, "ports": 0, "sample_roles": 0}, errors
+
     routing_rows = _parse_agents_routing_rows(agents_md)
     if not routing_rows:
         errors.append("plugin/rules/AGENTS.md 未解析到唤醒路由表数据行")
@@ -268,10 +294,14 @@ def check_contracts(root: pathlib.Path) -> tuple[dict[str, int], list[str]]:
     seen_ports: dict[int, str] = {}
     seen_triggers: dict[str, str] = {}
     modules = catalog.get("modules") or []
-    if not modules:
-        errors.append("config/catalog.json modules 为空")
+    if not isinstance(modules, list) or not modules:
+        errors.append("config/catalog.json modules 必须为非空列表")
+        modules = []
 
     for mod in modules:
+        if not isinstance(mod, dict):
+            errors.append("config/catalog.json modules 包含非对象条目")
+            continue
         mid = mod.get("id")
         if not mid:
             errors.append("config/catalog.json 存在无 id 的模块")
@@ -297,7 +327,7 @@ def check_contracts(root: pathlib.Path) -> tuple[dict[str, int], list[str]]:
                     errors.append(f"模块 {mid} 声明的 {field} 不存在或为空: {rel}")
 
         if mod.get("backend"):
-            cli_rel = mod["backend"].get("cli")
+            cli_rel = mod["backend"].get("cli") if isinstance(mod["backend"], dict) else None
             if not cli_rel or not (root / cli_rel).is_file():
                 errors.append(f"模块 {mid} 声明的 backend.cli 不存在: {cli_rel}")
             check_skill(root / "plugin" / "skills" / mid / "SKILL.md", mid)
@@ -351,22 +381,38 @@ def check_contracts(root: pathlib.Path) -> tuple[dict[str, int], list[str]]:
                 errors.append(f"plugin/skills/{sdir.name} 未在 config/catalog.json 中注册")
             check_skill(sdir / "SKILL.md", sdir.name)
 
-    # 5. 校验各模块 plugin.json / sidecar.json 与主题 pack.json 必填字段
-    for pj in sorted(root.glob("modules/*/plugin/plugin.json")):
-        if not json.loads(pj.read_text(encoding="utf-8")).get("name"):
-            errors.append(f"{pj} 缺少 name 字段")
+    # 5. 仅校验受控文件列表中的 plugin.json / sidecar.json / pack.json（尊重 .gitignore，不误扫临时目录）
+    if files is not None:
+        manifest_files = list(files)
+    elif (root / ".git").exists():
+        manifest_files = list_repo_files(root)
+    else:
+        manifest_files = sorted(
+            str(p.relative_to(root).as_posix())
+            for pattern in (
+                "modules/*/plugin/plugin.json",
+                "plugin/sidecars/*/sidecar.json",
+                "modules/*/plugin/sidecars/*/sidecar.json",
+                "shared/themes/*/pack.json",
+            )
+            for p in root.glob(pattern)
+        )
 
-    for sj in sorted(root.rglob("sidecar.json")):
-        if any(part in {".git", "node_modules"} for part in sj.parts):
-            continue
-        data = json.loads(sj.read_text(encoding="utf-8"))
-        if not data.get("command") or not isinstance(data.get("args"), list):
-            errors.append(f"{sj} 缺少合法 command / args 字段")
-
-    for pk in sorted(root.glob("shared/themes/*/pack.json")):
-        data = json.loads(pk.read_text(encoding="utf-8"))
-        if not data.get("id") or not data.get("variants"):
-            errors.append(f"{pk} 缺少 id 或 variants 字段")
+    for rel in manifest_files:
+        parts = pathlib.PurePosixPath(rel).parts
+        p = root / rel
+        if len(parts) == 4 and parts[0] == "modules" and parts[2] == "plugin" and parts[3] == "plugin.json":
+            data = _load_json_dict(p, rel, errors)
+            if data is not None and not data.get("name"):
+                errors.append(f"{rel} 缺少 name 字段")
+        elif parts[-1] == "sidecar.json":
+            data = _load_json_dict(p, rel, errors)
+            if data is not None and (not data.get("command") or not isinstance(data.get("args"), list)):
+                errors.append(f"{rel} 缺少合法 command / args 字段")
+        elif len(parts) == 4 and parts[0] == "shared" and parts[1] == "themes" and parts[3] == "pack.json":
+            data = _load_json_dict(p, rel, errors)
+            if data is not None and (not data.get("id") or not data.get("variants")):
+                errors.append(f"{rel} 缺少 id 或 variants 字段")
 
     # 6. 新手工作区模板完整性
     starter = root / "templates" / "starter-workspace"
@@ -416,24 +462,113 @@ def scan_privacy(root: pathlib.Path, files: Iterable[str] | None = None) -> tupl
     return scanned, hits
 
 
+_REGEX_PRECEDING_CHARS = set("=(,:!&|?[;{}\n+-*%^~<>")
+_REGEX_PRECEDING_KEYWORDS = {"return", "case", "throw", "in", "of", "typeof", "void", "delete", "new", "else", "do"}
+
+
 def _strip_js_comments(src: str) -> str:
-    # 剔除块注释与行注释（保留字符串字面量），避免注释中提及 jsdom 导致误判
-    pattern = re.compile(
-        r"""('(?:\\.|[^'\\])*'|"(?:\\.|[^"\\])*"|`(?:\\.|[^`\\])*`)|//[^\n]*|/\*[\s\S]*?\*/"""
-    )
-    return pattern.sub(lambda m: m.group(1) or "", src)
+    """状态机剔除 JS 注释（正确跳过字符串、模板字符串与正则字面量中的 // /* ' \"）。"""
+    out: list[str] = []
+    n = len(src)
+    i = 0
+    last_sig = "\n"
+    last_word = ""
+
+    while i < n:
+        ch = src[i]
+        nxt = src[i + 1] if i + 1 < n else ""
+
+        # 行注释
+        if ch == "/" and nxt == "/":
+            i += 2
+            while i < n and src[i] != "\n":
+                i += 1
+            continue
+
+        # 块注释
+        if ch == "/" and nxt == "*":
+            i += 2
+            while i < n and not (src[i] == "*" and i + 1 < n and src[i + 1] == "/"):
+                if src[i] == "\n":
+                    out.append("\n")
+                i += 1
+            i += 2
+            continue
+
+        # 字符串字面量（' / " / `）
+        if ch in ("'", '"', "`"):
+            quote = ch
+            out.append(ch)
+            i += 1
+            while i < n:
+                c = src[i]
+                out.append(c)
+                if c == "\\" and i + 1 < n:
+                    out.append(src[i + 1])
+                    i += 2
+                    continue
+                i += 1
+                if c == quote:
+                    break
+            last_sig = quote
+            last_word = ""
+            continue
+
+        # 正则字面量（根据前一个有效 token 区分除法与正则）
+        if ch == "/" and (last_sig in _REGEX_PRECEDING_CHARS or last_word in _REGEX_PRECEDING_KEYWORDS):
+            out.append(ch)
+            i += 1
+            in_class = False
+            while i < n:
+                c = src[i]
+                out.append(c)
+                if c == "\\" and i + 1 < n:
+                    out.append(src[i + 1])
+                    i += 2
+                    continue
+                if c == "[":
+                    in_class = True
+                elif c == "]":
+                    in_class = False
+                elif c == "/" and not in_class:
+                    i += 1
+                    break
+                elif c == "\n":
+                    i += 1
+                    break
+                i += 1
+            last_sig = "/"
+            last_word = ""
+            continue
+
+        out.append(ch)
+        if ch.isalnum() or ch in ("_", "$"):
+            if last_sig.isalnum() or last_sig in ("_", "$"):
+                last_word += ch
+            else:
+                last_word = ch
+            last_sig = ch
+        elif not ch.isspace():
+            last_sig = ch
+            last_word = ""
+        elif ch == "\n":
+            if last_sig not in (")", "]", "}", "'", '"', "`") and not (last_sig.isalnum() or last_sig in ("_", "$")):
+                last_sig = "\n"
+        i += 1
+
+    return "".join(out)
 
 
-def discover_tests(root: pathlib.Path, files: Iterable[str] | None = None) -> dict[str, list[str]]:
-    """基于 git 跟踪/未忽略文件自动发现 Node 纯单测、jsdom 单测与 Python 单测。"""
+def discover_tests(root: pathlib.Path, files: Iterable[str] | None = None) -> tuple[dict[str, list[str]], list[str]]:
+    """基于 git 受控文件自动发现 Node 纯单测、jsdom 单测与 Python 单测。"""
     file_list = list(files) if files is not None else list_repo_files(root)
     pure_node: list[str] = []
     jsdom_node: list[str] = []
     py_tests: list[str] = []
+    errors: list[str] = []
 
-    jsdom_rx = re.compile(
-        r"""require\s*\(\s*['"]jsdom['"]\s*\)|from\s+['"]jsdom['"]|import\s*\(\s*['"]jsdom['"]\s*\)"""
-    )
+    cjs_jsdom_rx = re.compile(r"""require\s*\(\s*['"]jsdom['"]\s*\)""")
+    esm_jsdom_rx = re.compile(r"""(?:from\s+['"]jsdom['"]|import\s*\(\s*['"]jsdom['"]\s*\))""")
 
     for rel in file_list:
         p = root / rel
@@ -449,8 +584,19 @@ def discover_tests(root: pathlib.Path, files: Iterable[str] | None = None) -> di
 
         name = parts[-1]
         if name.endswith(".test.cjs") or name.endswith(".test.mjs"):
-            code = _strip_js_comments(p.read_text(encoding="utf-8"))
-            if jsdom_rx.search(code):
+            try:
+                raw_src = p.read_text(encoding="utf-8")
+            except UnicodeDecodeError as exc:
+                errors.append(f"{rel}: 无法以 UTF-8 读取测试文件: {exc}")
+                continue
+            code = _strip_js_comments(raw_src)
+            if esm_jsdom_rx.search(code):
+                # Node ESM 按规范忽略 NODE_PATH，隔离依赖模式下必挂，显式指引改用 createRequire / CJS
+                errors.append(
+                    f"{rel}: 检测到 ESM 方式加载 jsdom（Node ESM 不读取 NODE_PATH）。"
+                    "请改用 `.test.cjs` + `require('jsdom')` 或 `createRequire(import.meta.url)('jsdom')`。"
+                )
+            elif cjs_jsdom_rx.search(code):
                 jsdom_node.append(rel)
             else:
                 pure_node.append(rel)
@@ -461,7 +607,7 @@ def discover_tests(root: pathlib.Path, files: Iterable[str] | None = None) -> di
         "pure_node": pure_node,
         "jsdom_node": jsdom_node,
         "python": py_tests,
-    }
+    }, errors
 
 
 def assert_smoke(
@@ -472,6 +618,7 @@ def assert_smoke(
     theme_reset_json: pathlib.Path,
     diag_md: pathlib.Path,
     feedback_md: pathlib.Path,
+    real_home: str | None = None,
 ) -> list[str]:
     """校验隔离环境新用户主链路与脱敏报告业务承诺。"""
     errors: list[str] = []
@@ -518,24 +665,29 @@ def assert_smoke(
     if len(feedback_txt.strip()) <= 100:
         errors.append("feedback 输出过短")
 
-    real_home = os.path.expanduser("~")
-    if len(real_home) > 1 and real_home != "/root":
-        if real_home in diag_txt:
+    home_val = real_home if real_home is not None else os.path.expanduser("~")
+    if len(home_val) > 1 and home_val != "/root":
+        if home_val in diag_txt:
             errors.append("diagnostic 报告泄露了真实 HOME 绝对路径")
-        if real_home in feedback_txt:
+        if home_val in feedback_txt:
             errors.append("feedback 报告泄露了真实 HOME 绝对路径")
 
     return errors
 
 
 def main(argv: list[str] | None = None) -> int:
-    args = argv if argv is not None else sys.argv[1:]
+    args = list(argv) if argv is not None else sys.argv[1:]
+    root = REPO_ROOT
+
+    if len(args) >= 2 and args[0] == "--root":
+        root = pathlib.Path(args[1]).resolve()
+        args = args[2:]
+
     if not args:
-        print("用法: verify_repo.py <syntax|contracts|privacy|discover-tests|smoke-assert> ...", file=sys.stderr)
+        print("用法: verify_repo.py [--root DIR] <syntax|contracts|privacy|discover-tests|smoke-assert> ...", file=sys.stderr)
         return 2
 
     cmd = args[0]
-    root = pathlib.Path.cwd()
 
     if cmd == "syntax":
         py_cnt, json_cnt, errs = check_syntax(root)
@@ -573,8 +725,12 @@ def main(argv: list[str] | None = None) -> int:
         if len(args) != 2 or args[1] not in {"pure_node", "jsdom_node", "python"}:
             print("用法: verify_repo.py discover-tests <pure_node|jsdom_node|python>", file=sys.stderr)
             return 2
-        found = discover_tests(root)[args[1]]
-        for item in found:
+        found, errs = discover_tests(root)
+        if errs:
+            for e in errs:
+                print(f"  [FAIL] {e}", file=sys.stderr)
+            return 1
+        for item in found[args[1]]:
             print(item)
         return 0
 
