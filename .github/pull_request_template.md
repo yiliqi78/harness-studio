@@ -14,5 +14,5 @@
 
 ## 自检清单
 - [ ] 无硬编码个人路径、隐私信息或密钥
-- [ ] `node --check plugin/sidecars/daemon/main.mjs` 与 `node --check plugin/src/client.js` 通过
-- [ ] 已在隔离目录通过 `HARNESS_STUDIO_HOME=/tmp/hs-test node tools/cli.mjs doctor` 验证
+- [ ] 已运行 `./scripts/check.sh` 全部通过（语法、业务契约、防泄露、单测与隔离烟测）
+- [ ] 如涉及 UI 浮窗或交互改动，已补充本地 `jsdom` 测试或真机验证说明

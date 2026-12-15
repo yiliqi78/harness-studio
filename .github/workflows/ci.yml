@@ -1,0 +1,55 @@
+name: CI
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    name: verify
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Setup Node.js (minimum supported 22)
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Setup Python (minimum supported 3.10)
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.10"
+
+      - name: Install isolated jsdom test dependency
+        run: |
+          mkdir -p /tmp/hs-test-deps
+          npm --prefix /tmp/hs-test-deps install --no-save --no-audit --no-fund jsdom@29
+
+      - name: Run unified verification script
+        env:
+          NODE_PATH: /tmp/hs-test-deps/node_modules
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PUSH_BEFORE_SHA: ${{ github.event.before }}
+        run: |
+          BASE_ARG=()
+          if [[ -n "${PR_BASE_SHA:-}" ]]; then
+            BASE_ARG=(--base "$PR_BASE_SHA")
+          elif [[ -n "${PUSH_BEFORE_SHA:-}" && "${PUSH_BEFORE_SHA}" != "0000000000000000000000000000000000000000" ]]; then
+            BASE_ARG=(--base "$PUSH_BEFORE_SHA")
+          fi
+          ./scripts/check.sh --strict "${BASE_ARG[@]}"

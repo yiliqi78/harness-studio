@@ -45,11 +45,14 @@ HARNESS_STUDIO_HOME=/tmp/hs-dev node tools/cli.mjs status
 1. **零隐私硬编码**：严禁在代码或文档里写死任何个人绝对路径（如 `/Users/xxx`）、私有群 ID、邮箱、API Key 或 Token。路径一律从 `~/.harness-studio/config.json` 或 `HARNESS_WORKSPACE_DIR` 环境变量读取。
 2. **零外部运行时重依赖**：引导中心与调度器保持 Node >= 22 零 npm 依赖；模块后端保持 Python >= 3.10 标准库优先。
 3. **不破坏独立模块边界**：给单个模块修 bug 或加功能时，尽量只修改 `modules/<id>/` 与 `config/catalog.json` 中对应条目。
-4. **验证通过再提 PR**：至少运行：
+4. **验证通过再提 PR**：提交前运行统一校验脚本（与 GitHub Actions `verify` 跑同一套检查）：
    ```bash
-   node --check plugin/sidecars/daemon/main.mjs
-   node --check plugin/src/client.js
-   node tools/cli.mjs doctor --json >/dev/null
+   ./scripts/check.sh
+   ```
+   如需在本地一并跑完依赖 `jsdom` 的浮窗 DOM 测试（与 CI 严格模式完全一致）：
+   ```bash
+   npm --prefix /tmp/hs-test-deps install --no-save jsdom@29
+   NODE_PATH=/tmp/hs-test-deps/node_modules ./scripts/check.sh --strict
    ```
 
 ## 最欢迎的三类贡献
