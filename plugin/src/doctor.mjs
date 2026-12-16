@@ -416,6 +416,23 @@ export async function runDoctor(opts = {}) {
     ? `；检测到已收编的独立旧皮肤插件 ${peerThemes.map((p) => p.dir).join('、')}（建议归档停用以避免重复注入）`
     : '';
   const hasThemeConflict = peerThemes.length > 0;
+  const fixes = [];
+  if (conflicts.some(c => c.moduleId === 'daily-session-hub')) {
+    fixes.push(
+      '若旧版「任务管理」与「扩展插件」横向并列，套件内置新版已修复此问题。' +
+      '新旧版默认共用 ~/.session-hub/hub.db。请先核对两端的数据目录（可用 SESSION_HUB_DATA_DIR 自定义），确认一致后退出客户端、停止相关服务并备份整个数据目录。' +
+      '确认 ~/.gemini/config/plugins/daily-session-hub 是软链后，请在插件目录外归档旧软链，保留目标目录和原数据。重启后启用内置任务管理，核对任务和便签。'
+    );
+  }
+  if (hasThemeConflict) {
+    fixes.push('tiny-mochi 与 agy-harness-os 已整合进 Harness Studio 统一主题框架，运行 harness-studio cleanup-legacy-themes --apply 可将其安全归档至 ~/.harness-studio/archived-plugins/。');
+  }
+  if (conflicts.length && !fixes.length) {
+    fixes.push('如需完全切换为 Harness Studio 统一管理，可先停用或移除对应的独立旧插件软链。');
+  }
+  const skipNote = config.autoSkipLegacyConflicts
+    ? '套件跳过内置同名模块，避免重复注入'
+    : '自动跳过已关闭，请避免重复注入';
   checks.push({
     id: 'legacy_conflicts',
     title: '已有独立插件冲突检测',
@@ -425,12 +442,8 @@ export async function runDoctor(opts = {}) {
       ? (hasThemeConflict
           ? `核心模块无冲突${peerNote}`
           : '无冲突（全新环境，全部模块与主题均由 Harness Studio 统一托管）')
-      : `检测到 ${conflicts.length} 个独立版旧插件：${conflicts.map((c) => c.legacyDir).join('、')}（默认自动跳过，避免重复注入${peerNote}）`,
-    fix: hasThemeConflict
-      ? 'tiny-mochi 与 agy-harness-os 已整合进 Harness Studio 统一主题框架，运行 harness-studio cleanup-legacy-themes --apply 可将其安全归档至 ~/.harness-studio/archived-plugins/。'
-      : (conflicts.length === 0
-          ? ''
-          : '如需完全切换为 Harness Studio 统一管理，可先停用或移除对应的独立旧插件软链。'),
+      : `检测到 ${conflicts.length} 个独立版旧插件：${conflicts.map((c) => c.legacyDir).join('、')}（${skipNote}${peerNote}）`,
+    fix: fixes.join(' '),
   });
 
   // 8. Module ports check

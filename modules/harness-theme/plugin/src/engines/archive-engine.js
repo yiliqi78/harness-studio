@@ -355,6 +355,7 @@
       B + ' :is([data-testid="automations-button"],[data-testid="sidebar-navigation-items"] a,[data-testid="sidebar-navigation-items"] button):hover{background:var(--hos-hair-soft)!important}',
       B + ' :is([data-testid="section-header"],[data-testid="pinned-section-header"],[data-testid="coordinator-section-header"]){background:transparent!important;border-top:0!important}',
       B + ' button[data-testid="project-header"]{border-top:0!important;letter-spacing:.02em;color:var(--hos-ink)!important;font-weight:600!important;background:transparent!important}',
+      B + ' button[data-testid="project-header"],' + B + ' button[data-testid="project-header"] :is(span,.truncate){font-size:14px!important;line-height:21px!important;min-width:0!important;max-width:100%!important;white-space:nowrap!important;overflow:hidden!important;text-overflow:ellipsis!important;}',
       B + ' button[data-testid="project-header"]:hover{background:var(--hos-hair-soft)!important}',
       /* 会话列表完成任务 / 未读状态指示符：外圈淡强调色光晕 + 内核实心信号强调色 */
       B + ' :is([data-testid="conversation-row-sidebar"],.agy-sidebar-row):not([data-selected="true"]) :is(span,div):not([data-testid="status-loading-spinner"]):has(> :is(span,div):empty:only-child){background:color-mix(in srgb,var(--hos-accent) 16%,transparent)!important}',

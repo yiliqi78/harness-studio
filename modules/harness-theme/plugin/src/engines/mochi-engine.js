@@ -670,7 +670,8 @@
       B + ' :is([data-testid="automations-button"],[data-testid="sidebar-navigation-items"] a,[data-testid="sidebar-navigation-items"] button:not([data-testid="new-conversation-button"])){border-radius:12px!important;border:1px solid transparent!important}',
       B + ' :is([data-testid="automations-button"],[data-testid="sidebar-navigation-items"] a,[data-testid="sidebar-navigation-items"] button:not([data-testid="new-conversation-button"])):hover{background:rgba(var(--mochi-accent-rgb),.10)!important}',
       B + ' :is([data-testid="section-header"],[data-testid="pinned-section-header"],[data-testid="coordinator-section-header"],[data-testid*="section-header"]){color:var(--mochi-muted)!important;font-weight:600!important}',
-      B + ' button[data-testid="project-header"]{color:var(--mochi-ink-soft)!important;font-weight:600!important;font-size:11.5px!important;background:transparent!important;border-radius:10px!important}',
+      B + ' button[data-testid="project-header"]{color:var(--mochi-ink-soft)!important;font-weight:600!important;background:transparent!important;border-radius:10px!important}',
+      B + ' button[data-testid="project-header"],' + B + ' button[data-testid="project-header"] :is(span,.truncate){font-size:14px!important;line-height:21px!important;min-width:0!important;max-width:100%!important;white-space:nowrap!important;overflow:hidden!important;text-overflow:ellipsis!important;}',
       B + ' button[data-testid="project-header"]:hover{background:rgba(var(--mochi-accent-rgb),.08)!important;color:var(--mochi-ink)!important}',
       /* 会话列表未读圆点与圆润选中态 */
       B + ' :is([data-testid="conversation-row-sidebar"],.agy-sidebar-row){border-radius:13px!important;border:1px solid transparent!important}',

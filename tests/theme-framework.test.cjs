@@ -509,3 +509,18 @@ echo '{"conversation_id":"demo"}'
     'login --status false 1', 'login --status false 1', '--output-format json false 1',
   ]);
 });
+
+test('三套皮肤的项目标题与文字节点统一字号，窄栏允许收缩并单行省略', () => {
+  const header = 'button[data-testid="project-header"]';
+  for (const file of ['bridge.css', 'engines/mochi-engine.js', 'engines/archive-engine.js']) {
+    const source = fs.readFileSync(path.join(__dirname, '../modules/harness-theme/plugin/src', file), 'utf8');
+    const rules = source.split('}').map(rule => rule.split('{'));
+    const declarations = rules
+      .filter(([selector]) => selector.includes(header + ',') && selector.includes(header + ' :is(span,'))
+      .flatMap(([, body]) => body.replace(/\s+/g, '').split(';'));
+    for (const prop of ['font-size:14px', 'line-height:21px', 'min-width:0', 'max-width:100%',
+      'white-space:nowrap', 'overflow:hidden', 'text-overflow:ellipsis']) {
+      assert.ok(declarations.includes(prop + '!important'), file + ' ' + prop);
+    }
+  }
+});

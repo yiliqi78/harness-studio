@@ -219,3 +219,37 @@ test('CLI status prints CDP warning hint when DevToolsActivePort is missing', ()
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
+
+test('doctor 仅在独立任务管理共存时给出迁移指引，并保留旧皮肤建议和原数据', (t) => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'hs-doctor-legacy-'));
+  t.after(() => fs.rmSync(home, { recursive: true, force: true }));
+  const plugins = path.join(home, '.gemini/config/plugins');
+  const link = path.join(plugins, 'daily-session-hub');
+  const data = path.join(home, 'custom-data');
+  const db = path.join(data, 'hub.db');
+  fs.mkdirSync(plugins, { recursive: true });
+  fs.mkdirSync(data);
+  fs.writeFileSync(db, 'original');
+  function doctor() {
+    return execFileSync(process.execPath, [CLI_PATH, 'doctor'], {
+      env: { ...process.env, HOME: home, USERPROFILE: home, HARNESS_STUDIO_HOME: path.join(home, 'studio'),
+        SESSION_HUB_DATA_DIR: data, HARNESS_STUDIO_PORT_FILE: path.join(home, 'missing'), AGY_CDP_PORT: '' },
+      encoding: 'utf8', timeout: 15000,
+    });
+  }
+  fs.mkdirSync(path.join(plugins, 'role-manager'));
+  assert.doesNotMatch(doctor(), /SESSION_HUB_DATA_DIR/);
+  fs.symlinkSync(data, link, 'junction');
+  const output = doctor();
+  for (const hint of ['跳过内置', '「任务管理」与「扩展插件」横向并列', '内置新版已修复',
+    '~/.session-hub/hub.db', 'SESSION_HUB_DATA_DIR', '核对', '备份', '归档旧软链']) {
+    assert.ok(output.includes(hint), hint);
+  }
+  assert.ok(!output.includes(data));
+  fs.mkdirSync(path.join(plugins, 'tiny-mochi'));
+  const combined = doctor();
+  assert.match(combined, /cleanup-legacy-themes/);
+  assert.match(combined, /SESSION_HUB_DATA_DIR/);
+  assert.ok(fs.lstatSync(link).isSymbolicLink());
+  assert.equal(fs.readFileSync(db, 'utf8'), 'original');
+});

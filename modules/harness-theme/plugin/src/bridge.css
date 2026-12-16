@@ -331,8 +331,18 @@ body[data-harness-theme="1"] :is(
 body[data-harness-theme="1"] button[data-testid="project-header"] {
   color: var(--ink-3) !important;
   font-weight: 600 !important;
-  font-size: var(--fs-xs) !important;
   border-radius: var(--r-sm) !important;
+}
+
+body[data-harness-theme="1"] button[data-testid="project-header"],
+body[data-harness-theme="1"] button[data-testid="project-header"] :is(span, .truncate) {
+  font-size: 14px !important;
+  line-height: 21px !important;
+  min-width: 0 !important;
+  max-width: 100% !important;
+  white-space: nowrap !important;
+  overflow: hidden !important;
+  text-overflow: ellipsis !important;
 }
 
 /* 输入框玻璃容器 */
