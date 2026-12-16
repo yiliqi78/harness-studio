@@ -99,6 +99,34 @@ if [[ "$NODE_OK" -eq 0 ]]; then
   exit 1
 fi
 
+DISCOVERED_PY=""
+SAVE_DISCOVERED_PY=0
+if [[ "$NODE_OK" -eq 1 && "$PY_OK" -eq 0 ]]; then
+  PY_PROBE="$(NO_COLOR=1 FORCE_COLOR=0 node --input-type=module -e '
+    import path from "node:path";
+    import { pathToFileURL } from "node:url";
+    const repo = process.argv[1];
+    const { loadConfig } = await import(pathToFileURL(path.join(repo, "plugin/src/config.mjs")).href);
+    const { resolvePythonBinary } = await import(pathToFileURL(path.join(repo, "shared/runtime/python-resolver.mjs")).href);
+    const cfg = loadConfig();
+    const r = resolvePythonBinary({ configuredPath: cfg.pythonPath });
+    if (r.ok && r.executable) {
+      process.stdout.write(r.executable + "\t" + (r.version || "") + "\t" + (r.source || ""));
+    }
+  ' "$REPO" 2>/dev/null || true)"
+  if [[ -n "$PY_PROBE" ]]; then
+    IFS=$'\t' read -r DISCOVERED_PY DISCOVERED_PY_VER DISCOVERED_PY_SRC <<<"$PY_PROBE"
+    PY_OK=1
+    PY_MSG=""
+    if [[ "$DISCOVERED_PY_SRC" != "config" ]]; then
+      SAVE_DISCOVERED_PY=1
+      echo "[INFO] 默认 python3 不可用或版本偏低，已自动探测到 ${DISCOVERED_PY_VER}（${DISCOVERED_PY_SRC}），正式安装时将写入 pythonPath。"
+    else
+      echo "[INFO] 默认 python3 不可用或版本偏低，将沿用配置中已保存的 ${DISCOVERED_PY_VER}（pythonPath）。"
+    fi
+  fi
+fi
+
 if [[ "$PY_OK" -eq 0 ]]; then
   echo "$PY_MSG"
   echo "  提示：若本机已安装新版 Python，请先检查 PATH（如 which -a python3）；否则可按需安装 Python >= 3.10。"
@@ -155,6 +183,9 @@ if [[ "$DRY_RUN" -eq 1 ]]; then
   else
     CFG_ACTION="将新建配置文件"
   fi
+  if [[ "$SAVE_DISCOVERED_PY" -eq 1 ]]; then
+    CFG_ACTION="${CFG_ACTION}（并自动写入可用 pythonPath）"
+  fi
   if [[ -d "$WS_PATH" ]]; then
     WS_ACTION="已存在，仅补齐缺失模板文件（不覆盖已有文件）"
   else
@@ -207,6 +238,10 @@ if [[ -n "$WORKSPACE_ARG" ]]; then
   node "$REPO/tools/cli.mjs" init-workspace --dir "$WORKSPACE_ARG"
 else
   node "$REPO/tools/cli.mjs" init-workspace
+fi
+if [[ "$SAVE_DISCOVERED_PY" -eq 1 && -n "$DISCOVERED_PY" ]]; then
+  node "$REPO/tools/cli.mjs" config --python-path "$DISCOVERED_PY" >/dev/null
+  echo "  -> 已自动保存可用 Python 解释器到配置（pythonPath）"
 fi
 
 # 5. Mount unified Antigravity plugin

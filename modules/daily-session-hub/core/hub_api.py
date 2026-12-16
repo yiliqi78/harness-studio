@@ -192,6 +192,7 @@ def make_handler(token: str, sandbox: bool = False):
                 self._send_json(
                     {
                         "ok": True,
+                        "service": "daily-session-hub",
                         "sandbox": sandbox,
                         "counts": hub_store.get_counts(),
                         "profile": cfg.get("profile", {}),

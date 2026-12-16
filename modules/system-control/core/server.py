@@ -194,7 +194,7 @@ class HarnessControlServer:
 
                 if path == "/api/health":
                     b = load_board_data()
-                    return self._send_json({"ok": True, "port": server_ref.port, "counts": b["counts"]})
+                    return self._send_json({"ok": True, "service": "system-control", "port": server_ref.port, "counts": b["counts"]})
                 if path == "/api/snapshot":
                     save = qs.get("save_health", ["0"])[0] == "1"
                     x_list = xray_list_sessions()

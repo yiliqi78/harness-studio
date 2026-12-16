@@ -91,6 +91,7 @@ export function getDefaultConfig(env = process.env) {
     schemaVersion: 1,
     repoRoot: REPO_ROOT,
     workspaceDir: defaultWorkspace,
+    pythonPath: '',
     userName: String(env.HARNESS_USER_NAME || '你').trim() || '你',
     assistantName: String(env.HARNESS_ASSISTANT_NAME || '助手').trim() || '助手',
     onboardingCompleted: false,
@@ -136,6 +137,12 @@ export function saveConfig(nextCfg, env = process.env) {
   };
   if (merged.workspaceDir) {
     merged.workspaceDir = expandHome(merged.workspaceDir);
+  }
+  if (typeof merged.pythonPath === 'string') {
+    const rawPy = merged.pythonPath.trim();
+    merged.pythonPath = rawPy && (rawPy === '~' || rawPy.includes('/') || rawPy.includes('\\'))
+      ? expandHome(rawPy)
+      : rawPy;
   }
   const cfgPath = resolveConfigPath(env);
   const tmpPath = `${cfgPath}.tmp.${process.pid}`;

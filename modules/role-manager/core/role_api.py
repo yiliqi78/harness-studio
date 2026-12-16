@@ -195,6 +195,7 @@ class RoleHandler(BaseHTTPRequestHandler):
                 200,
                 {
                     "ok": True,
+                    "service": "role-manager",
                     "sandbox": SANDBOX_MODE,
                     "configured": data["configured"],
                     "counts": data["counts"],

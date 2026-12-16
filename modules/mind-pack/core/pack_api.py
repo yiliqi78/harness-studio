@@ -110,7 +110,7 @@ def make_handler(token: str):
                 return
 
             if path == "/api/health":
-                self._send_json({"ok": True, "counts": pack_store.get_counts()})
+                self._send_json({"ok": True, "service": "mind-pack", "counts": pack_store.get_counts()})
                 return
 
             if path == "/api/notes":

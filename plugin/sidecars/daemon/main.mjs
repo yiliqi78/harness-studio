@@ -24,6 +24,7 @@ import {
   runDoctor,
 } from '../../src/doctor.mjs';
 import { checkUpdate, getLocalVersionInfo, performUpdate } from '../../src/updater.mjs';
+import { resolvePythonBinary } from '../../../shared/runtime/python-resolver.mjs';
 
 const require = createRequire(import.meta.url);
 const { readActivePort, listWorkbenchTargets, CdpSession } = require('../../src/cdp.cjs');
@@ -87,7 +88,7 @@ function stopModule(moduleId) {
   log(`stopped module ${moduleId}`);
 }
 
-function startModule(mod, cfg) {
+function startModule(mod, cfg, resolvedPyBin = null) {
   if (managedProcs.has(mod.id)) return;
   const env = buildModuleEnv(cfg);
   const entry = { backend: null, sidecar: null, startedAt: new Date().toISOString() };
@@ -97,16 +98,17 @@ function startModule(mod, cfg) {
   if (mod.backend && mod.backend.cli) {
     const cliAbs = path.join(REPO_ROOT, mod.backend.cli);
     if (fs.existsSync(cliAbs)) {
+      const pyBin = resolvedPyBin || resolvePythonBinary({ configuredPath: cfg.pythonPath, env }).executable || 'python3';
       if (Array.isArray(mod.backend.initArgs) && mod.backend.initArgs.length > 0) {
         try {
-          spawnSync('python3', [cliAbs, ...mod.backend.initArgs], {
+          spawnSync(pyBin, [cliAbs, ...mod.backend.initArgs], {
             env,
             stdio: 'ignore',
             timeout: 8000,
           });
         } catch {}
       }
-      const py = spawn('python3', [cliAbs, ...mod.backend.serveArgs], {
+      const py = spawn(pyBin, [cliAbs, ...mod.backend.serveArgs], {
         env,
         stdio: ['ignore', 'pipe', 'pipe'],
       });
@@ -153,11 +155,15 @@ function reconcileModules() {
   const cfg = loadConfig();
   const conflicts = cfg.autoSkipLegacyConflicts ? detectLegacyPluginConflicts() : [];
   const conflictIds = new Set(conflicts.map((c) => c.moduleId));
+  let pyBin = null;
 
   for (const mod of catalog.modules) {
     const wantOn = Boolean(cfg.enabledModules?.[mod.id]) && !conflictIds.has(mod.id);
     if (wantOn) {
-      startModule(mod, cfg);
+      if (!managedProcs.has(mod.id) && mod.backend && mod.backend.cli && !pyBin) {
+        pyBin = resolvePythonBinary({ configuredPath: cfg.pythonPath, env: buildModuleEnv(cfg) }).executable || 'python3';
+      }
+      startModule(mod, cfg, pyBin);
     } else {
       stopModule(mod.id);
     }

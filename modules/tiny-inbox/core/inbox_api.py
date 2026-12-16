@@ -977,6 +977,7 @@ def make_handler(token: str, sync_callback: Callable[[], dict[str, Any]] | None 
                 self._send_json(
                     {
                         "ok": True,
+                        "service": "tiny-inbox",
                         "pid": os.getpid(),
                         "counts": counts,
                         "channels": state.get("health") or {},

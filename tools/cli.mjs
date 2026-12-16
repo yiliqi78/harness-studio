@@ -18,6 +18,7 @@ import {
   formatDiagnosticMarkdown,
   runDoctor,
 } from '../plugin/src/doctor.mjs';
+import { launchAntigravity } from '../plugin/src/launcher.mjs';
 import { checkUpdate, performUpdate } from '../plugin/src/updater.mjs';
 
 const require = createRequire(import.meta.url);
@@ -27,10 +28,26 @@ const themeRegistry = require('../shared/themes/registry.js');
 const args = process.argv.slice(2);
 const cmd = args[0] || 'help';
 
+function readFlagOption(name) {
+  for (let i = 1; i < args.length; i += 1) {
+    const token = args[i];
+    if (token === name) {
+      const next = args[i + 1];
+      if (next === undefined || next.startsWith('--')) {
+        return { present: true, value: '', missing: true };
+      }
+      return { present: true, value: next, missing: false };
+    }
+    if (token.startsWith(`${name}=`)) {
+      return { present: true, value: token.slice(name.length + 1), missing: false };
+    }
+  }
+  return { present: false, value: '', missing: false };
+}
+
 function flagValue(name) {
-  const idx = args.indexOf(name);
-  if (idx >= 0 && idx + 1 < args.length) return args[idx + 1];
-  return '';
+  const opt = readFlagOption(name);
+  return opt.present && !opt.missing ? opt.value : '';
 }
 
 function hasFlag(name) {
@@ -38,6 +55,47 @@ function hasFlag(name) {
 }
 
 async function main() {
+  if (cmd === 'launch') {
+    const jsonOut = hasFlag('--json');
+    const portOpt = readFlagOption('--port');
+    const emitLaunchErr = (message, action = 'invalid_args') => {
+      if (jsonOut) {
+        console.log(JSON.stringify({ ok: false, action, message }, null, 2));
+      } else {
+        console.error(`\n[launch 错误] ${message}\n`);
+      }
+      process.exit(1);
+    };
+    if (portOpt.present && (portOpt.missing || portOpt.value === '')) {
+      emitLaunchErr('--port 需要指定端口号（0–65535，0 表示自动分配空闲端口）。');
+      return;
+    }
+    let res;
+    try {
+      res = await launchAntigravity({
+        dryRun: hasFlag('--dry-run'),
+        restart: hasFlag('--restart'),
+        port: portOpt.present ? portOpt.value : 0,
+      });
+    } catch (err) {
+      emitLaunchErr(err?.message || String(err));
+      return;
+    }
+    if (jsonOut) {
+      console.log(JSON.stringify(res, null, 2));
+      if (!res.ok) process.exit(1);
+      return;
+    }
+    const tag = res.dryRun ? '[DRY-RUN]' : res.ok ? '[OK]' : '[提示]';
+    console.log(`\n${tag} ${res.message}`);
+    if (res.launchCmd?.display && (res.dryRun || !res.ok)) {
+      console.log(`       命令：${res.launchCmd.display}`);
+    }
+    console.log('');
+    if (!res.ok) process.exit(1);
+    return;
+  }
+
   if (cmd === 'doctor') {
     const report = await runDoctor();
     if (hasFlag('--json')) {
@@ -134,13 +192,26 @@ async function main() {
     console.log(`用户称呼: ${cfg.userName} · 助手称呼: ${cfg.assistantName}`);
     console.log(`适配评分: ${report.score}/100 (${report.gradeLabel})\n`);
     console.log('模块状态:');
+    const occupiedMods = [];
     for (const mod of catalog.modules) {
       const on = Boolean(cfg.enabledModules[mod.id]);
       const pInfo = report.portStatus[mod.id];
-      const portStr = mod.port ? `:${mod.port} (${pInfo?.listening ? '在线' : '未监听'})` : '(纯前端联动)';
+      const displayPort = pInfo?.port || mod.port;
+      let portLabel = '未监听';
+      if (pInfo?.state === 'online' || (pInfo?.listening && pInfo?.state !== 'occupied')) {
+        portLabel = '在线';
+      } else if (pInfo?.state === 'occupied') {
+        portLabel = pInfo.service ? `端口被 ${pInfo.service} 占用` : '端口被其他进程占用';
+        occupiedMods.push({ id: mod.id, port: displayPort, service: pInfo.service });
+      }
+      const portStr = displayPort ? `:${displayPort} (${portLabel})` : '(纯前端联动)';
       const conflict = report.conflicts.find((c) => c.moduleId === mod.id);
       const conflictStr = conflict ? ' [检测到独立旧插件]' : '';
       console.log(`  [${on ? 'ON ' : 'OFF'}] ${mod.id.padEnd(18)} ${mod.name.padEnd(6)} ${portStr}${conflictStr}`);
+    }
+    if (occupiedMods.length > 0) {
+      const desc = occupiedMods.map((m) => `${m.id}(:${m.port})`).join('、');
+      console.log(`\n[提示] 端口冲突：${desc} 被非目标进程占用（服务身份核验未通过），请排查占用进程后重启 Antigravity。`);
     }
     const cdpCheck = report.checks.find((c) => c.id === 'antigravity_cdp');
     if (cdpCheck && cdpCheck.status !== 'pass') {
@@ -310,12 +381,28 @@ async function main() {
   if (cmd === 'config') {
     const cfg = loadConfig();
     const updates = {};
-    const ws = flagValue('--workspace');
-    const user = flagValue('--user-name');
-    const asst = flagValue('--assistant-name');
-    if (ws) updates.workspaceDir = ws;
-    if (user) updates.userName = user;
-    if (asst) updates.assistantName = asst;
+    const wsOpt = readFlagOption('--workspace');
+    const userOpt = readFlagOption('--user-name');
+    const asstOpt = readFlagOption('--assistant-name');
+    const pyOpt = readFlagOption('--python-path');
+    for (const [flag, opt] of [
+      ['--workspace', wsOpt],
+      ['--user-name', userOpt],
+      ['--assistant-name', asstOpt],
+    ]) {
+      if (opt.present && (opt.missing || !opt.value.trim())) {
+        console.error(`参数 ${flag} 缺少有效值。`);
+        process.exit(1);
+      }
+    }
+    if (pyOpt.present && pyOpt.missing) {
+      console.error('参数 --python-path 缺少路径值（若需清空请传 --python-path ""）。');
+      process.exit(1);
+    }
+    if (wsOpt.present) updates.workspaceDir = wsOpt.value;
+    if (userOpt.present) updates.userName = userOpt.value;
+    if (asstOpt.present) updates.assistantName = asstOpt.value;
+    if (pyOpt.present) updates.pythonPath = pyOpt.value;
     if (Object.keys(updates).length > 0) {
       const next = saveConfig(updates);
       console.log(JSON.stringify(next, null, 2));
@@ -329,6 +416,8 @@ async function main() {
 
 用法:
   harness-studio doctor [--json]               检测本地 Antigravity 环境与适配度
+  harness-studio launch [--dry-run] [--restart] [--port N]
+                                               带 CDP 调试端口一键启动/重启 Antigravity 桌面端
   harness-studio status                        查看当前配置、统一主题与 7 个模块状态
   harness-studio theme [status|set|reset]      查看、切换或重置全局/单模块统一主题
   harness-studio cleanup-legacy-themes [--apply]  安全归档已收编的独立皮肤插件（tiny-mochi / agy-harness-os）
@@ -338,7 +427,7 @@ async function main() {
   harness-studio init-workspace [--dir PATH]   初始化 Harness 角色工程工作区基座
   harness-studio diagnostic [--json]           生成脱敏诊断包（用于提 GitHub Issue）
   harness-studio feedback [--title T] [--out]  导出脱敏反馈文件（免 GitHub 账号发群用）
-  harness-studio config [--workspace PATH] [--user-name NAME] [--assistant-name NAME]
+  harness-studio config [--workspace PATH] [--user-name NAME] [--assistant-name NAME] [--python-path PATH]
 `);
 }
 

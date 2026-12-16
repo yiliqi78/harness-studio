@@ -927,9 +927,14 @@ def smoke_backends(
                                 actual_port = info["port"]
                         status, payload, detail = _probe_backend_health(actual_port, health_path, token)
                         if status == 200 and isinstance(payload, dict) and payload.get("ok") is True:
-                            healthy = True
-                            break
-                        last_err = f"HTTP {status}: {detail}" if status is not None else detail
+                            svc = payload.get("service")
+                            if svc != mid:
+                                last_err = f"service identity mismatch: expected {mid!r}, got {svc!r}"
+                            else:
+                                healthy = True
+                                break
+                        else:
+                            last_err = f"HTTP {status}: {detail}" if status is not None else detail
                         time.sleep(0.15)
 
                     if healthy and settle_sec > 0:

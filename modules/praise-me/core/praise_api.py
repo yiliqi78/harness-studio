@@ -150,6 +150,7 @@ def make_handler(token: str):
                 self._send_json(
                     {
                         "ok": True,
+                        "service": "praise-me",
                         "counts": praise_store.get_counts(),
                         "queue": praise_store.get_queue_health(),
                         "profiles": praise_store.PLUGIN_PROFILES,

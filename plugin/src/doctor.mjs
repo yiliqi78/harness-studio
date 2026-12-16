@@ -6,12 +6,10 @@ import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { loadCatalog, loadConfig, REPO_ROOT, resolveStudioHome } from './config.mjs';
+import { resolvePythonBinary, sanitizeDisplayPath } from '../../shared/runtime/python-resolver.mjs';
 
-function sanitizePath(p) {
-  if (!p) return '';
-  const home = os.homedir();
-  const s = String(p);
-  return s.startsWith(home) ? '~' + s.slice(home.length) : s;
+function sanitizePath(p, homeDir = os.homedir(), platform = process.platform) {
+  return sanitizeDisplayPath(p, homeDir, platform);
 }
 
 function cmdVersion(cmd, args = ['--version']) {
@@ -50,6 +48,26 @@ function resolvePortFile(env = process.env, platform = process.platform, homeDir
   const explicit = String(env.HARNESS_STUDIO_PORT_FILE || env.AGY_PORT_FILE || '').trim();
   if (explicit) return path.resolve(explicit);
   return path.join(resolveAppDataDir(platform, homeDir, env), 'Antigravity', 'DevToolsActivePort');
+}
+
+export function readCdpPortInfo(opts = {}) {
+  const env = opts.env || process.env;
+  const platform = opts.platform || process.platform;
+  const homeDir = opts.homeDir || os.homedir();
+  const portFile = resolvePortFile(env, platform, homeDir);
+  let cdpPort = parseValidPort(env.AGY_CDP_PORT);
+  let portSource = cdpPort ? 'env:AGY_CDP_PORT' : '';
+  if (!cdpPort && fs.existsSync(portFile)) {
+    try {
+      const firstLine = fs.readFileSync(portFile, 'utf8').split(/\r?\n/)[0]?.trim();
+      const parsed = parseValidPort(firstLine);
+      if (parsed) {
+        cdpPort = parsed;
+        portSource = sanitizePath(portFile, homeDir, platform);
+      }
+    } catch {}
+  }
+  return { portFile, cdpPort, portSource };
 }
 
 export function detectAntigravityProcess(platform = process.platform) {
@@ -152,7 +170,7 @@ export function evaluateCdpCheck({ cdpPort, portSource, cdpProbe, antigravityRun
   };
 }
 
-function probeCdp(port, timeoutMs = 1500) {
+export function probeCdp(port, timeoutMs = 1500) {
   return new Promise((resolve) => {
     const validPort = parseValidPort(port);
     if (!validPort) {
@@ -198,6 +216,115 @@ function probeCdp(port, timeoutMs = 1500) {
     });
     req.on('error', (err) => {
       resolve({ reachable: false, targets: 0, workbenchTargets: 0, error: err.code || String(err.message || err) });
+    });
+  });
+}
+
+const MODULE_AUTH_HEADER_MAP = {
+  'role-manager': 'X-Role-Token',
+  'daily-session-hub': 'X-Hub-Token',
+  'system-control': 'X-Harness-Token',
+  'tiny-inbox': 'X-Inbox-Token',
+  'mind-pack': 'X-Pack-Token',
+  'praise-me': 'X-Praise-Token',
+};
+
+function expandPathWithHome(raw, homeDir = os.homedir()) {
+  const s = String(raw || '').trim();
+  if (!s) return '';
+  if (s === '~') return homeDir;
+  if (s.startsWith('~/') || s.startsWith('~\\')) return path.join(homeDir, s.slice(2));
+  return path.resolve(s);
+}
+
+function readModuleApiInfo(mod, homeDir = os.homedir()) {
+  const dataDir = expandPathWithHome(mod?.dataDir || '', homeDir);
+  if (!dataDir) return null;
+  const apiPath = path.join(dataDir, 'api.json');
+  try {
+    const parsed = JSON.parse(fs.readFileSync(apiPath, 'utf8'));
+    return parsed && typeof parsed === 'object' ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+export async function probeModuleHealth(mod, opts = {}) {
+  const defaultPort = parseValidPort(mod?.port);
+  if (!defaultPort) {
+    return { port: null, listening: false, verified: false, state: 'none', service: null };
+  }
+  const homeDir = opts.homeDir || os.homedir();
+  const apiInfo = readModuleApiInfo(mod, homeDir);
+  const apiPort = parseValidPort(apiInfo?.port);
+  const probePortFn = typeof opts.probePortInUse === 'function' ? opts.probePortInUse : probePortInUse;
+
+  let targetPort = defaultPort;
+  let listening = await probePortFn(defaultPort);
+  if (!listening && apiPort && apiPort !== defaultPort) {
+    listening = await probePortFn(apiPort);
+    if (listening) targetPort = apiPort;
+  }
+  if (!listening) {
+    return { port: defaultPort, listening: false, verified: false, state: 'stopped', service: null };
+  }
+
+  const timeoutMs = Number.isFinite(opts.timeoutMs) ? opts.timeoutMs : 1200;
+  const token = typeof apiInfo?.token === 'string' ? apiInfo.token.trim() : '';
+  const authHeader = MODULE_AUTH_HEADER_MAP[mod.id] || '';
+  const healthPath = String(mod?.backend?.healthPath || '/api/health');
+  const headers = {};
+  // Only send the single module-specific X-*-Token header (never query string or Bearer)
+  // and only when api.json matches the probed port (prevents leaking tokens to foreign servers).
+  if (token && authHeader && (!apiPort || apiPort === targetPort)) {
+    headers[authHeader] = token;
+  }
+
+  return new Promise((resolve) => {
+    let req;
+    try {
+      req = http.get(
+        { hostname: '127.0.0.1', port: targetPort, path: healthPath, headers, agent: false, timeout: timeoutMs },
+        (res) => {
+          const chunks = [];
+          res.on('data', (c) => chunks.push(c));
+          res.on('end', () => {
+            if (res.statusCode !== 200) {
+              resolve({ port: targetPort, listening: true, verified: false, state: 'occupied', service: null, httpStatus: res.statusCode });
+              return;
+            }
+            try {
+              const body = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+              if (!body || typeof body !== 'object' || body.ok !== true) {
+                resolve({ port: targetPort, listening: true, verified: false, state: 'occupied', service: null });
+                return;
+              }
+              const svc = typeof body.service === 'string' && body.service.trim() ? body.service.trim() : null;
+              if (svc !== mod.id) {
+                resolve({ port: targetPort, listening: true, verified: false, state: 'occupied', service: svc });
+                return;
+              }
+              resolve({ port: targetPort, listening: true, verified: true, state: 'online', service: svc });
+            } catch {
+              resolve({ port: targetPort, listening: true, verified: false, state: 'occupied', service: null });
+            }
+          });
+        },
+      );
+    } catch {
+      resolve({ port: targetPort, listening: true, verified: false, state: 'occupied', service: null });
+      return;
+    }
+    req.on('timeout', () => {
+      req.destroy();
+      resolve({ port: targetPort, listening: true, verified: false, state: 'occupied', service: null });
+    });
+    req.on('error', (err) => {
+      if (err && err.code === 'ECONNREFUSED') {
+        resolve({ port: targetPort, listening: false, verified: false, state: 'stopped', service: null });
+        return;
+      }
+      resolve({ port: targetPort, listening: true, verified: false, state: 'occupied', service: null });
     });
   });
 }
@@ -308,17 +435,25 @@ export async function runDoctor(opts = {}) {
   });
   if (!nodeOk) score -= 25;
 
-  // 3. Python 3 >= 3.10
-  const pyRes = cmdVersion('python3', ['--version']);
-  const pyVer = parseMajorMinor(pyRes.output);
-  const pyOk = pyRes.ok && (pyVer.major > 3 || (pyVer.major === 3 && pyVer.minor >= 10));
+  // 3. Python 3 >= 3.10 (auto-detect config / PATH / Homebrew / uv / mise / pyenv)
+  const homeDir = opts.homeDir || os.homedir();
+  const resolvePyFn = typeof opts.resolvePythonBinary === 'function' ? opts.resolvePythonBinary : resolvePythonBinary;
+  const pyInfo = resolvePyFn({ configuredPath: config.pythonPath, env, platform, homeDir });
+  const pyOk = Boolean(pyInfo && pyInfo.ok);
+  const pyDetail = pyOk
+    ? `${pyInfo.version}${pyInfo.displayPath ? `（${pyInfo.source} · ${pyInfo.displayPath}）` : ''}`
+    : pyInfo?.fallbackFound?.version
+      ? `仅找到 ${pyInfo.fallbackFound.version}（${pyInfo.fallbackFound.displayPath || 'python3'}，需要 >= 3.10）`
+      : '未检测到 Python 3.10+';
   checks.push({
     id: 'python3',
     title: 'Python 3 引擎（>= 3.10）',
     status: pyOk ? 'pass' : 'fail',
     weight: 20,
-    detail: pyRes.ok ? pyRes.output : '未检测到 python3',
-    fix: pyOk ? '' : '6 个核心模块需要 Python 3.10+（macOS 可运行 brew install python@3.12）',
+    detail: pyDetail,
+    fix: pyOk
+      ? ''
+      : '6 个核心模块需要 Python 3.10+（macOS 可运行 brew install python@3.12 或 uv python install 3.12，也可用 harness-studio config --python-path <路径> 指定解释器）',
   });
   if (!pyOk) score -= 20;
 
@@ -345,19 +480,7 @@ export async function runDoctor(opts = {}) {
   if (!geminiExists) score -= 15;
 
   // 5. CDP / DevToolsActivePort
-  const portFile = resolvePortFile(env, platform, opts.homeDir || os.homedir());
-  let cdpPort = parseValidPort(env.AGY_CDP_PORT);
-  let portSource = cdpPort ? 'env:AGY_CDP_PORT' : '';
-  if (!cdpPort && fs.existsSync(portFile)) {
-    try {
-      const firstLine = fs.readFileSync(portFile, 'utf8').split(/\r?\n/)[0]?.trim();
-      const parsed = parseValidPort(firstLine);
-      if (parsed) {
-        cdpPort = parsed;
-        portSource = sanitizePath(portFile);
-      }
-    } catch {}
-  }
+  const { cdpPort, portSource } = readCdpPortInfo({ env, platform, homeDir });
   const cdpProbeFn = typeof opts.probeCdp === 'function' ? opts.probeCdp : probeCdp;
   const detectRunningFn = typeof opts.detectAntigravityRunning === 'function'
     ? opts.detectAntigravityRunning
@@ -446,16 +569,14 @@ export async function runDoctor(opts = {}) {
     fix: fixes.join(' '),
   });
 
-  // 8. Module ports check
+  // 8. Module ports & service identity check (parallelized)
   const probePortFn = typeof opts.probePortInUse === 'function' ? opts.probePortInUse : probePortInUse;
-  const portStatus = {};
-  for (const mod of catalog.modules) {
-    if (!mod.port) continue;
-    portStatus[mod.id] = {
-      port: mod.port,
-      listening: await probePortFn(mod.port),
-    };
-  }
+  const probeModFn = typeof opts.probeModuleHealth === 'function' ? opts.probeModuleHealth : probeModuleHealth;
+  const portMods = catalog.modules.filter((mod) => Boolean(mod.port));
+  const probedEntries = await Promise.all(
+    portMods.map(async (mod) => [mod.id, await probeModFn(mod, { homeDir, probePortInUse: probePortFn })]),
+  );
+  const portStatus = Object.fromEntries(probedEntries);
 
   // 9. Optional ecosystem tools
   const optionalTools = {
@@ -479,7 +600,9 @@ export async function runDoctor(opts = {}) {
       arch,
       osRelease: os.release(),
       nodeVersion: nodeVer,
-      pythonVersion: pyRes.output || null,
+      pythonVersion: pyInfo?.version || null,
+      pythonPath: pyInfo?.displayPath || null,
+      pythonSource: pyInfo?.source || 'none',
       studioHome: sanitizePath(resolveStudioHome(env)),
       repoRoot: sanitizePath(REPO_ROOT),
       workspaceDir: sanitizePath(wsDir),

@@ -407,7 +407,7 @@ class TestBackendCleanRoomSmoke(unittest.TestCase):
             "    def do_GET(self):\n"
             "        if self.headers.get('X-Harness-Token') != tok:\n"
             "            self.send_response(401); self.end_headers(); return\n"
-            "        body = json.dumps({'ok': True}).encode()\n"
+            "        body = json.dumps({'ok': True, 'service': 'demo'}).encode()\n"
             "        self.send_response(200); self.send_header('Content-Type', 'application/json')\n"
             "        self.send_header('Content-Length', str(len(body))); self.end_headers(); self.wfile.write(body)\n"
             "    def log_message(self, *a): pass\n"
