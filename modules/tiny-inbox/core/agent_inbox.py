@@ -81,7 +81,7 @@ class SyncLockBusy(RuntimeError):
 
 DEFAULT_CONFIG: dict[str, Any] = {
     "lark": {
-        "enabled": True,
+        "enabled": False,
         "bin": "lark-cli",
         "event_ws_enabled": True,
         "watcher_enabled": True,
@@ -289,8 +289,17 @@ def normalize_lark_config(cfg: dict[str, Any]) -> dict[str, Any]:
         page_size = DEFAULT_PAGE_SIZE
     page_size = max(1, min(page_size, 50))
 
+    self_open_id = str(raw.get("self_open_id") or "").strip()
+    self_bot_ids = [str(x).strip() for x in (raw.get("self_bot_ids") or []) if str(x).strip()]
+    users = [u for u in (raw.get("users") or []) if isinstance(u, dict) and u.get("open_id")]
+    chats = [c for c in (raw.get("chats") or []) if isinstance(c, dict) and c.get("chat_id")]
+    if "enabled" in raw:
+        enabled = bool(raw.get("enabled"))
+    else:
+        enabled = bool(self_open_id or self_bot_ids or users or chats)
+
     return {
-        "enabled": bool(raw.get("enabled", True)),
+        "enabled": enabled,
         "bin": str(raw.get("bin") or "lark-cli"),
         "event_ws_enabled": bool(raw.get("event_ws_enabled", True)),
         "watcher_enabled": bool(raw.get("watcher_enabled", True)),
@@ -300,10 +309,10 @@ def normalize_lark_config(cfg: dict[str, Any]) -> dict[str, Any]:
         "overlap_sec": overlap_sec,
         "initial_lookback_sec": lookback_sec,
         "page_size": page_size,
-        "self_open_id": str(raw.get("self_open_id") or "").strip(),
-        "self_bot_ids": [str(x).strip() for x in (raw.get("self_bot_ids") or []) if str(x).strip()],
-        "users": [u for u in (raw.get("users") or []) if isinstance(u, dict) and u.get("open_id")],
-        "chats": [c for c in (raw.get("chats") or []) if isinstance(c, dict) and c.get("chat_id")],
+        "self_open_id": self_open_id,
+        "self_bot_ids": self_bot_ids,
+        "users": users,
+        "chats": chats,
         "legacy_poll_interval_sec": raw.get("poll_interval_sec"),
     }
 
@@ -2551,6 +2560,7 @@ def cmd_discover() -> int:
 
     snippet = {
         "lark": {
+            "enabled": True,
             "self_open_id": owner_oid or "ou_请替换为你的open_id",
             "self_bot_ids": self_bot_ids,
             "chats": chats[:3],
@@ -2573,8 +2583,8 @@ def _is_pid_alive(pid: Any) -> bool:
 
 def _format_channel_brief(cfg: dict[str, Any], health: dict[str, Any], mail_accounts: list[dict[str, Any]]) -> str:
     parts: list[str] = []
-    lark_cfg = cfg.get("lark") or {}
-    if not lark_cfg.get("enabled", True):
+    lark_cfg = normalize_lark_config(cfg)
+    if not lark_cfg["enabled"]:
         parts.append("飞书 已停用")
     else:
         lk = health.get("lark")
@@ -2583,7 +2593,7 @@ def _format_channel_brief(cfg: dict[str, Any], health: dict[str, Any], mail_acco
             lk_str = f"月额度暂停({LARK_QUOTA_ERROR_CODE})"
         else:
             lk_str = "正常" if isinstance(lk, dict) and lk.get("ok") else ("异常" if isinstance(lk, dict) else "未记录")
-        if not lark_cfg.get("event_ws_enabled", True):
+        if not lark_cfg["event_ws_enabled"]:
             ws_str = "未启用"
         elif isinstance(ws, dict) and ws.get("ok"):
             ws_str = "正常"

@@ -25,7 +25,6 @@ BRAIN_DIR = Path.home() / ".gemini" / "antigravity" / "brain"
 STRICT_DISCOVER_RULES: list[tuple[str, str, list[str]]] = [
     ("mind-pack", "思维行囊新会话", ["从思维行囊带入以下便签内容", "来自思维行囊的新会话"]),
     ("tiny-inbox", "收件箱整理", ["下面是从本地收件箱汇总出来的", "处理消息：", "Tiny Inbox"]),
-    ("ceo-console", "CEO 调度", ["CEO 全局专家", "从 CEO 中控", "PRJ-012（插件全局优化）的专属项目经理"]),
     ("system-control", "系统中控任务", ["从系统中控", "12 项健康体检", "系统健康分", "Harness 迭代需求"]),
     ("role-manager", "角色管理", ["4 步向导", "新角色验货", "现役角色和健康状态", "角色管理"]),
     ("daily-session-hub", "任务管理接续", ["今日灵感整理", "思维行囊」里记录的", "遗留接续"]),

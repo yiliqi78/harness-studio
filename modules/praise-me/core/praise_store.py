@@ -17,11 +17,6 @@ DEFAULT_PORT = 18772
 MAX_HARVEST_ATTEMPTS = 3
 
 PLUGIN_PROFILES: dict[str, dict[str, str]] = {
-    "ceo-console": {
-        "name": "CEO 中控",
-        "tagline": "三条线局势和专家调度，我替用户盯得牢牢的～",
-        "domain": "产品、开发、运营三条线动态、待定事项与专家调度",
-    },
     "role-manager": {
         "name": "角色管理",
         "tagline": "用户的专家团队越来越齐整，也有我一份功劳吧～",
@@ -590,7 +585,6 @@ def get_super_overview(range_key: str = "week") -> dict[str, Any]:
     branch_order = [
         "system-control",
         "tiny-inbox",
-        "ceo-console",
         "role-manager",
         "daily-session-hub",
         "personality-workshop",
@@ -598,7 +592,6 @@ def get_super_overview(range_key: str = "week") -> dict[str, Any]:
     branch_labels = {
         "system-control": "系统中控",
         "tiny-inbox": "团队通讯",
-        "ceo-console": "CEO",
         "role-manager": "角色管理",
         "daily-session-hub": "任务管理",
         "personality-workshop": "人格工坊",

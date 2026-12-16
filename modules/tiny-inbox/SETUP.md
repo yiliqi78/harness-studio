@@ -6,8 +6,8 @@
 
 | 档位 | 适用人群 | 额外依赖 | 配置重点 |
 |---|---|---|---|
-| **A. 3 分钟体验（仅邮箱 / 订阅）** | 先用收件箱看邮箱或 RSS，不接飞书 | Python 3.10+（侧边栏插件需 Node 22+） | `config.json` 中 `lark.enabled` 设为 `false`，界面里加邮箱即可 |
-| **B. 免机器人（只收本人飞书）** | 想把自己的飞书群聊/私聊收到一处，暂不自建机器人 | 已登录 `lark-cli` 用户身份 | 跑 `tiny-inbox discover` 填 `self_open_id` 与 `chats`，将 `event_ws_enabled` 和 `watcher_enabled` 设为 `false` |
+| **A. 3 分钟体验（仅邮箱 / 订阅）** | 先用收件箱看邮箱或 RSS，不接飞书 | Python 3.10+（侧边栏插件需 Node 22+） | 开箱默认 `lark.enabled` 为 `false`，直接在界面里加邮箱或投递本地订阅即可 |
+| **B. 免机器人（只收本人飞书）** | 想把自己的飞书群聊/私聊收到一处，暂不自建机器人 | 已登录 `lark-cli` 用户身份 | 跑 `tiny-inbox discover` 填 `self_open_id` 与 `chats`，将 `lark.enabled` 设为 `true`，`event_ws_enabled` 和 `watcher_enabled` 设为 `false` |
 | **C. 完整助手值守** | 让助手自动代回、记待办、标出可能有关 | `lark-cli`（用户+机器人）+ `agy` | 完成全部 1–6 步，在 `rules.json` 指定允许助手开口的群 |
 
 凭据（飞书应用密钥、邮箱授权码）由主人自己填，不要代填，也不要写进任何脚本、日志或回复。`~/.agent-inbox/api.json` 里的口令读了直接用，不要打印。
@@ -50,7 +50,7 @@ tiny-inbox discover
 lark-cli auth login --scope "im:message.send_as_user"
 ```
 
-- `config.json` 的 `lark`：`self_open_id` 填主人的 open_id，`self_bot_ids` 填助手机器人的 app_id 和 open_id，`users` 和 `chats` 填要收哪些人的私聊、哪些群。不用飞书就把 `enabled` 设为 `false`。
+- `config.json` 的 `lark`：默认 `enabled` 为 `false`（按需开启，避免静默连接本机飞书）；启用飞书时将 `enabled` 设为 `true`，并填写 `self_open_id`（主人的 open_id）、`self_bot_ids`（助手机器人的 app_id 和 open_id）、`users` 和 `chats`（要收哪些人的私聊、哪些群）。
   - 默认采集机制：**长连接实时接收 + 3 分钟批量搜索变化 + 每小时逐会话固定窗口核对**。同一个应用只建一条 `im.message.receive_v1` 长连接，本地按 `message_id` 去重后分发给收件箱与值守；私聊与机器人看不到的群用用户身份批查缓存私聊 ID，按白名单批量搜近期变化并只拉有动静的会话，每小时再按各自游标重叠回读、升序翻页核对（写库成功后才推进进度，遇到月度额度耗尽错误 `99991403` 自动停止空重试）。
   - 已有独立机器人长连接进程的用户：默认 `external_bot_mode: "auto"` 会在检测到外部连接冲突时自动退避并停用本地重复回复，仅做收件箱补查入库；也可显式设为 `"coexist"` 明确由外部机器人负责回复。
   - 老用户升级：无需清空 `~/.agent-inbox/inbox.db` 或 `state.json`，启动后会自动忽略旧版高频 `poll_interval_sec` 并从历史记录预热私聊 `chat_id` 与会话游标。
