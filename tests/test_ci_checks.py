@@ -106,6 +106,61 @@ class TestPrivacyScanner(unittest.TestCase):
             self.assertEqual(scanned, 1)
             self.assertEqual(hits, [])
 
+    def test_feishu_bitable_doc_tokens_and_baseline_ratchet(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = pathlib.Path(td)
+            f1 = root / "leak.py"
+            fake_tbl = "tbl" + "AbCdEf1234567"
+            fake_base_tok = "NtZab" + "OmiTaoePBs4xjVc2"
+            fake_wiki = "https://acme.feishu.cn/wiki/" + "W1k1T0kenAbCdEf1234"
+            f1.write_text(
+                "\n".join(
+                    [
+                        "DEFAULT_BITABLE_" + f'BASE_TOKEN = "{fake_base_tok}"',
+                        "DEFAULT_ISSUES_" + f'TABLE_ID = "{fake_tbl}"',
+                        f"url = '{fake_wiki}'",
+                    ]
+                )
+                + "\n",
+                encoding="utf-8",
+            )
+
+            # 无基线时全部命中且脱敏
+            _, hits = verify_repo.scan_privacy(root, ["leak.py"], baseline={})
+            self.assertEqual(len(hits), 4, f"expected 4 hits (2 const + 1 tbl + 1 wiki), got: {hits}")
+            joined = "\n".join(hits)
+            self.assertNotIn(fake_tbl, joined)
+            self.assertNotIn(fake_base_tok, joined)
+            self.assertNotIn("W1k1T0kenAbCdEf1234", joined)
+
+            # 基线允许已知存量，但超出限额或跨文件新增立刻拦截
+            baseline = {
+                ("leak.py", "feishu_hardcoded_bitable_const"): 2,
+                ("leak.py", "feishu_bitable_table_id"): 1,
+                ("leak.py", "feishu_doc_url_token"): 1,
+            }
+            resolved: list[str] = []
+            _, hits_under = verify_repo.scan_privacy(root, ["leak.py"], baseline=baseline, resolved_out=resolved)
+            self.assertEqual(hits_under, [])
+            self.assertEqual(resolved, [])
+
+            # 同文件超出基线配额（含带类型注解的常量）或跨文件新增必须拦截
+            f1.write_text(
+                f1.read_text(encoding="utf-8") + "BITABLE_APP_" + f'TOKEN: str = "{fake_base_tok}"\n',
+                encoding="utf-8",
+            )
+            f2 = root / "other.py"
+            f2.write_text(f"extra = '{fake_tbl}'\n", encoding="utf-8")
+            _, hits_over = verify_repo.scan_privacy(root, ["leak.py", "other.py"], baseline=baseline)
+            self.assertEqual(len(hits_over), 2, f"expected 2 new hits above baseline, got: {hits_over}")
+
+            # 清理原文件后不报错且输出可移除基线提示
+            f1.write_text("DEFAULT_BITABLE_" + 'BASE_TOKEN = ""\n', encoding="utf-8")
+            resolved_after: list[str] = []
+            _, hits_after = verify_repo.scan_privacy(root, ["leak.py"], baseline=baseline, resolved_out=resolved_after)
+            self.assertEqual(hits_after, [])
+            self.assertEqual(len(resolved_after), 3)
+
 
 class TestContractsAndDiscovery(unittest.TestCase):
     def _build_mini_repo(self, root: pathlib.Path) -> None:
@@ -267,6 +322,159 @@ class TestSmokeAssertions(unittest.TestCase):
             diag.write_text(f"leaked {fake_home}/secret " + "x" * 120, encoding="utf-8")
             errs_leak = verify_repo.assert_smoke(iso, doctor, cfg, t_set, t_reset, diag, fb, real_home=fake_home)
             self.assertTrue(any("HOME" in e for e in errs_leak), errs_leak)
+
+
+class TestBackendCleanRoomSmoke(unittest.TestCase):
+    def _write_mini_backend_repo(
+        self,
+        root: pathlib.Path,
+        *,
+        invoke_cli: str | None = None,
+        async_after_bind: bool = False,
+        fail_init: bool = False,
+        emit_traceback: bool = False,
+        mutate_path: bool = False,
+    ) -> None:
+        (root / "config").mkdir(parents=True)
+        (root / "modules" / "demo" / "core").mkdir(parents=True)
+        (root / "templates" / "starter-workspace").mkdir(parents=True)
+        (root / "templates" / "starter-workspace" / "AGENTS.md").write_text("# Demo\n", encoding="utf-8")
+        (root / "config" / "catalog.json").write_text(
+            json.dumps(
+                {
+                    "version": "0.1.0",
+                    "modules": [
+                        {
+                            "id": "demo",
+                            "dataDir": "~/.demo-mod",
+                            "port": 18999,
+                            "backend": {
+                                "cli": "modules/demo/core/demo_srv.py",
+                                "initArgs": ["init-config"],
+                                "serveArgs": ["daemon"],
+                                "healthPath": "/api/health",
+                            },
+                        }
+                    ],
+                }
+            ),
+            encoding="utf-8",
+        )
+        init_exit = "sys.stderr.write('init boom\\n'); raise SystemExit(2)" if fail_init else "raise SystemExit(0)"
+        path_lines = (
+            [
+                "env = dict(os.environ)",
+                "env['PATH'] = os.pathsep.join([str(pathlib.Path.home() / '.npm-global' / 'bin'), '/opt/homebrew/bin', '/usr/local/bin', env.get('PATH', '')])",
+            ]
+            if mutate_path
+            else ["env = None"]
+        )
+        call_line = f"subprocess.run([{invoke_cli!r}, 'ping'], env=env, check=False)" if invoke_cli else "pass"
+        sync_snippet = "" if async_after_bind or not invoke_cli else "\n".join([*path_lines, call_line]) + "\n"
+        async_snippet = (
+            "\n".join(
+                [
+                    "def _bg():",
+                    "    time.sleep(0.05)",
+                    *[f"    {ln}" for ln in path_lines],
+                    f"    {call_line}",
+                    "threading.Thread(target=_bg, daemon=True).start()",
+                ]
+            )
+            + "\n"
+            if async_after_bind and invoke_cli
+            else ""
+        )
+        tb_snippet = "sys.stderr.write('Traceback (most recent call last):\\nRuntimeError: boom\\n'); sys.stderr.flush()\n" if emit_traceback else ""
+        (root / "modules" / "demo" / "core" / "demo_srv.py").write_text(
+            "import argparse, json, os, pathlib, signal, subprocess, sys, threading, time\n"
+            "from http.server import BaseHTTPRequestHandler, HTTPServer\n"
+            "p = argparse.ArgumentParser()\n"
+            "sub = p.add_subparsers(dest='cmd', required=True)\n"
+            "sub.add_parser('init-config')\n"
+            "d = sub.add_parser('daemon')\n"
+            "d.add_argument('--port', type=int, default=18999)\n"
+            "args = p.parse_args()\n"
+            "data_dir = pathlib.Path.home() / '.demo-mod'\n"
+            "data_dir.mkdir(parents=True, exist_ok=True)\n"
+            "if args.cmd == 'init-config':\n"
+            "    (data_dir / 'config.json').write_text('{}', encoding='utf-8')\n"
+            f"    {init_exit}\n"
+            f"{sync_snippet}"
+            f"{tb_snippet}"
+            "tok = 'test-token-123456'\n"
+            "class H(BaseHTTPRequestHandler):\n"
+            "    def do_GET(self):\n"
+            "        if self.headers.get('X-Harness-Token') != tok:\n"
+            "            self.send_response(401); self.end_headers(); return\n"
+            "        body = json.dumps({'ok': True}).encode()\n"
+            "        self.send_response(200); self.send_header('Content-Type', 'application/json')\n"
+            "        self.send_header('Content-Length', str(len(body))); self.end_headers(); self.wfile.write(body)\n"
+            "    def log_message(self, *a): pass\n"
+            "srv = HTTPServer(('127.0.0.1', args.port), H)\n"
+            "(data_dir / 'api.json').write_text(json.dumps({'port': srv.server_address[1], 'token': tok}), encoding='utf-8')\n"
+            f"{async_snippet}"
+            "signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))\n"
+            "try:\n"
+            "    srv.serve_forever()\n"
+            "finally:\n"
+            "    srv.server_close()\n",
+            encoding="utf-8",
+        )
+
+    def test_clean_backend_passes_and_unconfigured_cli_call_is_blocked(self) -> None:
+        with tempfile.TemporaryDirectory() as td1:
+            clean_root = pathlib.Path(td1)
+            self._write_mini_backend_repo(clean_root, invoke_cli=None)
+            resolved: list[str] = []
+            stats, errs = verify_repo.smoke_backends(
+                clean_root,
+                trap_baseline={("demo", "lark-cli"): "old debt"},
+                resolved_out=resolved,
+                settle_sec=0.1,
+            )
+            self.assertEqual(errs, [], errs)
+            self.assertEqual(stats["checked"], 1)
+            self.assertEqual(len(resolved), 1)
+
+        with tempfile.TemporaryDirectory() as td2:
+            naughty_root = pathlib.Path(td2)
+            self._write_mini_backend_repo(
+                naughty_root,
+                invoke_cli="lark-cli",
+                async_after_bind=True,
+                mutate_path=True,
+            )
+            _, errs_bad = verify_repo.smoke_backends(naughty_root, trap_baseline={}, settle_sec=0.8)
+            self.assertTrue(any("lark-cli" in e for e in errs_bad), errs_bad)
+
+            # 基线豁免仅放行指定模块+工具
+            _, errs_ok = verify_repo.smoke_backends(
+                naughty_root,
+                trap_baseline={("demo", "lark-cli"): "temporary"},
+                settle_sec=0.8,
+            )
+            self.assertEqual(errs_ok, [], errs_ok)
+
+    def test_init_failure_and_stderr_traceback_are_rejected(self) -> None:
+        with tempfile.TemporaryDirectory() as td1:
+            root = pathlib.Path(td1)
+            self._write_mini_backend_repo(root, fail_init=True)
+            resolved: list[str] = []
+            _, errs = verify_repo.smoke_backends(
+                root,
+                trap_baseline={("demo", "lark-cli"): "should not resolve on failed boot"},
+                resolved_out=resolved,
+                settle_sec=0.1,
+            )
+            self.assertTrue(any("initArgs" in e for e in errs), errs)
+            self.assertEqual(resolved, [])
+
+        with tempfile.TemporaryDirectory() as td2:
+            root = pathlib.Path(td2)
+            self._write_mini_backend_repo(root, emit_traceback=True)
+            _, errs = verify_repo.smoke_backends(root, trap_baseline={}, settle_sec=0.1)
+            self.assertTrue(any("Traceback" in e for e in errs), errs)
 
 
 if __name__ == "__main__":

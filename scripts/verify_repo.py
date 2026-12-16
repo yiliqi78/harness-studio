@@ -7,8 +7,17 @@ import json
 import os
 import pathlib
 import re
+import shlex
+import shutil
+import signal
+import socket
 import subprocess
 import sys
+import tempfile
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
 from typing import Any, Iterable
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parents[1]
@@ -66,7 +75,55 @@ SECRET_PATTERNS = [
         "private_key",
         re.compile(r"-----BEGIN " + r"(?:RSA |DSA |EC |OPENSSH |ENCRYPTED )?PRIVATE KEY-----"),
     ),
+    (
+        "feishu_bitable_table_id",
+        re.compile(_TOK_PREFIX + r"tbl" + r"[A-Za-z0-9]{12,}" + _TOK_SUFFIX),
+    ),
+    (
+        "feishu_hardcoded_bitable_const",
+        re.compile(
+            r"\b(?:DEFAULT_BITABLE_BASE_TOKEN|DEFAULT_ISSUES_TABLE_ID|BITABLE_BASE_TOKEN|BITABLE_APP_TOKEN)"
+            + r"\s*(?::\s*[A-Za-z0-9_\[\]| .]+)?\s*=\s*[\"'][A-Za-z0-9_-]{12,}[\"']"
+        ),
+    ),
+    (
+        "feishu_doc_url_token",
+        re.compile(
+            r"(?:feishu\.cn|larkoffice\.com|larksuite\.com)/(?:base|wiki|docx|sheets)/" + r"[A-Za-z0-9]{16,}",
+            re.IGNORECASE,
+        ),
+    ),
 ]
+
+# 已知历史存量基线（只减不增；#20 已清理多维表硬编码 Token，当前保持零豁免）
+PRIVACY_KNOWN_BASELINE: dict[tuple[str, str], int] = {}
+
+# 干净环境首装冷启动时禁止未配置模块静默调用的外部 CLI
+TRAP_EXTERNAL_CLIS: tuple[str, ...] = ("lark-cli", "agently-cli", "agy", "codex")
+
+# 已知待维护者拍板的历史外呼基线（tracked in #30，其余模块与其余 CLI 强制零外呼）
+BACKEND_TRAP_BASELINE: dict[tuple[str, str], str] = {
+    ("tiny-inbox", "lark-cli"): "tracked in #30 (DEFAULT_CONFIG lark.enabled=True)",
+}
+
+BACKEND_AUTH_HEADERS: tuple[str, ...] = (
+    "X-Role-Token",
+    "X-Hub-Token",
+    "X-Harness-Token",
+    "X-Inbox-Token",
+    "X-Pack-Token",
+    "X-Praise-Token",
+)
+
+CLEAN_ROOM_STRIP_PREFIXES: tuple[str, ...] = (
+    "HARNESS_",
+    "SESSION_HUB_",
+    "MIND_PACK_",
+    "PRAISE_ME_",
+    "ROLE_MANAGER_",
+    "SYSTEM_CONTROL_",
+    "INBOX_",
+)
 
 
 def list_repo_files(root: pathlib.Path) -> list[str]:
@@ -445,11 +502,28 @@ def check_contracts(root: pathlib.Path, files: Iterable[str] | None = None) -> t
     return stats, errors
 
 
-def scan_privacy(root: pathlib.Path, files: Iterable[str] | None = None) -> tuple[int, list[str]]:
-    """扫描仓库文本文件中的真实个人路径、飞书 ID/Webhook、密钥与私钥（输出严格脱敏）。"""
+def scan_privacy(
+    root: pathlib.Path,
+    files: Iterable[str] | None = None,
+    baseline: dict[tuple[str, str], int] | None = None,
+    resolved_out: list[str] | None = None,
+) -> tuple[int, list[str]]:
+    """扫描仓库文本文件中的真实个人路径、飞书 ID/多维表 Token/Webhook、密钥与私钥（输出严格脱敏）。"""
     file_list = list(files) if files is not None else list_repo_files(root)
+    active_baseline = (
+        baseline
+        if baseline is not None
+        else (PRIVACY_KNOWN_BASELINE if (files is None and root.resolve() == REPO_ROOT.resolve()) else {})
+    )
     hits: list[str] = []
+    seen_counts: dict[tuple[str, str], int] = {}
     scanned = 0
+
+    def _record_hit(rel_path: str, lineno: int, label: str, rendered: str) -> None:
+        key = (rel_path, label)
+        seen_counts[key] = seen_counts.get(key, 0) + 1
+        if seen_counts[key] > active_baseline.get(key, 0):
+            hits.append(f"{rel_path}:{lineno} [{label}] {rendered}")
 
     for rel in file_list:
         p = root / rel
@@ -464,11 +538,16 @@ def scan_privacy(root: pathlib.Path, files: Iterable[str] | None = None) -> tupl
             for label, rx in PATH_PATTERNS:
                 for m in rx.finditer(line):
                     if m.group(1).lower() not in PLACEHOLDER_USERS:
-                        hits.append(f"{rel}:{lineno} [{label}] {m.group(0)}")
+                        _record_hit(rel, lineno, label, m.group(0))
             for label, rx in SECRET_PATTERNS:
                 for m in rx.finditer(line):
                     val = m.group(0)
-                    hits.append(f"{rel}:{lineno} [{label}] {val[:4]}*** (len={len(val)})")
+                    _record_hit(rel, lineno, label, f"{val[:4]}*** (len={len(val)})")
+
+    if resolved_out is not None:
+        for (b_rel, b_label), limit in sorted(active_baseline.items()):
+            if seen_counts.get((b_rel, b_label), 0) < limit:
+                resolved_out.append(f"{b_rel} [{b_label}] ({seen_counts.get((b_rel, b_label), 0)}/{limit})")
 
     return scanned, hits
 
@@ -568,6 +647,339 @@ def assert_smoke(
     return errors
 
 
+def _pick_free_port() -> int:
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+        s.bind(("127.0.0.1", 0))
+        return int(s.getsockname()[1])
+
+
+def _terminate_proc_group(proc: subprocess.Popen[Any] | None, timeout: float = 3.0) -> None:
+    if proc is None:
+        return
+    if os.name == "posix" and isinstance(proc.pid, int) and proc.pid > 0:
+        try:
+            os.killpg(proc.pid, signal.SIGTERM)
+        except OSError:
+            if proc.poll() is None:
+                try:
+                    proc.terminate()
+                except OSError:
+                    pass
+    elif proc.poll() is None:
+        try:
+            proc.terminate()
+        except OSError:
+            pass
+
+    deadline = time.monotonic() + timeout
+    if proc.poll() is None:
+        try:
+            proc.wait(timeout=max(0.05, deadline - time.monotonic()))
+        except subprocess.TimeoutExpired:
+            pass
+    if os.name == "posix" and isinstance(proc.pid, int) and proc.pid > 0:
+        while time.monotonic() < deadline:
+            try:
+                os.killpg(proc.pid, 0)
+                time.sleep(0.05)
+            except OSError:
+                break
+        try:
+            os.killpg(proc.pid, getattr(signal, "SIGKILL", signal.SIGTERM))
+        except OSError:
+            pass
+    if proc.poll() is None:
+        try:
+            proc.kill()
+            proc.wait(timeout=2)
+        except (OSError, subprocess.SubprocessError):
+            pass
+
+
+def _install_trap_bins(tmp_root: pathlib.Path, bin_dirs: Iterable[pathlib.Path], tools: Iterable[str]) -> None:
+    runner = tmp_root / "_trap_runner.py"
+    runner.write_text(
+        "import json, os, sys\n"
+        "tool = sys.argv[1] if len(sys.argv) > 1 else 'unknown'\n"
+        "argv = sys.argv[2:]\n"
+        "log_path = os.environ.get('HS_TRAP_LOG', '')\n"
+        "if log_path:\n"
+        "    rec = json.dumps({'module': os.environ.get('HS_SMOKE_MODULE', ''), 'tool': tool, 'argv': argv}, ensure_ascii=False) + '\\n'\n"
+        "    fd = os.open(log_path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)\n"
+        "    try:\n"
+        "        os.write(fd, rec.encode('utf-8'))\n"
+        "    finally:\n"
+        "        os.close(fd)\n"
+        "sys.stdout.write('{}\\n')\n",
+        encoding="utf-8",
+    )
+    py_q = shlex.quote(sys.executable)
+    runner_q = shlex.quote(str(runner))
+    for bin_dir in bin_dirs:
+        bin_dir.mkdir(parents=True, exist_ok=True)
+        for tool in tools:
+            stub = bin_dir / tool
+            stub.write_text(
+                f"#!/bin/sh\nexec {py_q} {runner_q} {shlex.quote(tool)} \"$@\"\n",
+                encoding="utf-8",
+            )
+            stub.chmod(0o755)
+
+
+def _expand_home_path(raw: str, fake_home: pathlib.Path) -> pathlib.Path:
+    if raw == "~":
+        return fake_home
+    if raw.startswith("~/"):
+        return fake_home / raw[2:]
+    return pathlib.Path(raw)
+
+
+def _probe_backend_health(port: int, health_path: str, token: str, timeout: float = 2.0) -> tuple[int | None, dict[str, Any] | None, str]:
+    sep = "&" if "?" in health_path else "?"
+    url = f"http://127.0.0.1:{port}{health_path}"
+    if token:
+        url = f"{url}{sep}token={urllib.parse.quote(token, safe='')}"
+    headers = {h: token for h in BACKEND_AUTH_HEADERS} if token else {}
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    req = urllib.request.Request(url, headers=headers)
+    try:
+        with opener.open(req, timeout=timeout) as resp:
+            raw = resp.read().decode("utf-8", "replace")
+            try:
+                payload = json.loads(raw)
+            except json.JSONDecodeError:
+                payload = None
+            return resp.status, payload if isinstance(payload, dict) else None, raw[:300]
+    except urllib.error.HTTPError as exc:
+        body = exc.read().decode("utf-8", "replace")[:300]
+        return exc.code, None, body
+    except Exception as exc:
+        return None, None, str(exc)
+
+
+def smoke_backends(
+    root: pathlib.Path,
+    trap_baseline: dict[tuple[str, str], str] | None = None,
+    resolved_out: list[str] | None = None,
+    startup_timeout: float = 10.0,
+    settle_sec: float = 0.6,
+) -> tuple[dict[str, Any], list[str]]:
+    """在完全隔离的空 HOME + 假桩外部 CLI 环境下，逐个真实启动 catalog.json 中的 Python 后端并校验健康与零意外外呼。"""
+    errors: list[str] = []
+    catalog = _load_json_dict(root / "config" / "catalog.json", "config/catalog.json", errors)
+    if catalog is None:
+        return {"checked": 0, "total": 0, "trap_events": 0}, errors
+
+    active_baseline = (
+        trap_baseline
+        if trap_baseline is not None
+        else (BACKEND_TRAP_BASELINE if root.resolve() == REPO_ROOT.resolve() else {})
+    )
+    modules = [m for m in (catalog.get("modules") or []) if isinstance(m, dict) and isinstance(m.get("backend"), dict)]
+    if not modules:
+        errors.append("config/catalog.json 未声明任何 Python 后端模块")
+        return {"checked": 0, "total": 0, "trap_events": 0}, errors
+
+    checked = 0
+    healthy_mods: set[str] = set()
+    trap_events: list[dict[str, Any]] = []
+
+    with tempfile.TemporaryDirectory(prefix="hs-backend-smoke-") as td:
+        tmp_root = pathlib.Path(td)
+        fake_home = tmp_root / "home"
+        studio_home = fake_home / ".harness-studio"
+        ws = studio_home / "workspace"
+        trap_dir = tmp_root / "trap-bin"
+        trap_log = tmp_root / "trap.jsonl"
+        logs_dir = tmp_root / "logs"
+
+        fake_home.mkdir(parents=True)
+        logs_dir.mkdir(parents=True)
+        starter = root / "templates" / "starter-workspace"
+        if starter.is_dir():
+            shutil.copytree(starter, ws)
+        else:
+            ws.mkdir(parents=True)
+        studio_home.mkdir(parents=True, exist_ok=True)
+        (studio_home / "config.json").write_text(
+            json.dumps(
+                {
+                    "repoRoot": str(root),
+                    "workspaceDir": str(ws),
+                    "userName": "TestUser",
+                    "assistantName": "TestAssistant",
+                    "enabledModules": {str(m.get("id") or ""): True for m in modules},
+                },
+                ensure_ascii=False,
+                indent=2,
+            ),
+            encoding="utf-8",
+        )
+        # 同时部署到 trap-bin、~/.local/bin、~/.npm-global/bin，防止模块内部 build_exec_env 把系统目录插到 PATH 前面绕过假桩
+        _install_trap_bins(
+            tmp_root,
+            (trap_dir, fake_home / ".local" / "bin", fake_home / ".npm-global" / "bin"),
+            TRAP_EXTERNAL_CLIS,
+        )
+
+        base_env = {
+            k: v
+            for k, v in os.environ.items()
+            if k.lower() not in {"http_proxy", "https_proxy", "all_proxy", "har_proxy"}
+            and not any(k.startswith(pfx) for pfx in CLEAN_ROOM_STRIP_PREFIXES)
+        }
+        base_env["HOME"] = str(fake_home)
+        base_env["HARNESS_STUDIO_HOME"] = str(studio_home)
+        base_env["HARNESS_WORKSPACE_DIR"] = str(ws)
+        base_env["PYTHONDONTWRITEBYTECODE"] = "1"
+        base_env["NO_PROXY"] = "127.0.0.1,localhost"
+        base_env["no_proxy"] = "127.0.0.1,localhost"
+        base_env["HS_TRAP_LOG"] = str(trap_log)
+        base_env["PATH"] = f"{trap_dir}{os.pathsep}{base_env.get('PATH', '')}"
+
+        for mod in modules:
+            mid = str(mod.get("id") or "unknown")
+            backend = mod["backend"]
+            cli_rel = str(backend.get("cli") or "")
+            cli_path = root / cli_rel
+            if not cli_path.is_file():
+                errors.append(f"[{mid}] 后端脚本不存在: {cli_rel}")
+                continue
+
+            mod_env = dict(base_env)
+            mod_env["HS_SMOKE_MODULE"] = mid
+
+            init_args = [str(a) for a in (backend.get("initArgs") or [])]
+            if init_args:
+                try:
+                    p_init = subprocess.run(
+                        [sys.executable, "-W", "default", str(cli_path), *init_args],
+                        env=mod_env,
+                        cwd=str(ws),
+                        capture_output=True,
+                        text=True,
+                        timeout=15,
+                        check=False,
+                    )
+                except subprocess.TimeoutExpired:
+                    errors.append(f"[{mid}] initArgs 执行超时 (>15s)")
+                    continue
+                if p_init.returncode != 0:
+                    errors.append(f"[{mid}] initArgs 退出码 {p_init.returncode}: {p_init.stderr.strip()[:240]}")
+                    continue
+                if "Traceback (most recent call last):" in p_init.stderr:
+                    errors.append(f"[{mid}] initArgs 输出未捕获 Traceback: {p_init.stderr.strip()[:240]}")
+                    continue
+
+            port = _pick_free_port()
+            serve_args = [str(a) for a in (backend.get("serveArgs") or [])]
+            if "--port" in serve_args:
+                idx = serve_args.index("--port")
+                if idx + 1 < len(serve_args):
+                    serve_args[idx + 1] = str(port)
+                else:
+                    serve_args.append(str(port))
+            elif mid == "tiny-inbox":
+                mod_env["INBOX_API_PORT"] = str(port)
+            else:
+                serve_args.extend(["--port", str(port)])
+
+            data_dir = _expand_home_path(str(mod.get("dataDir") or f"~/.{mid}"), fake_home)
+            api_json = data_dir / "api.json"
+            health_path = str(backend.get("healthPath") or "/api/health")
+            out_path = logs_dir / f"{mid}.out"
+            err_path = logs_dir / f"{mid}.err"
+
+            proc: subprocess.Popen[Any] | None = None
+            healthy = False
+            last_err = "timeout waiting for api.json / health"
+            with out_path.open("w", encoding="utf-8") as out_f, err_path.open("w", encoding="utf-8") as err_f:
+                try:
+                    proc = subprocess.Popen(
+                        [sys.executable, "-W", "default", str(cli_path), *serve_args],
+                        env=mod_env,
+                        cwd=str(ws),
+                        stdin=subprocess.DEVNULL,
+                        stdout=out_f,
+                        stderr=err_f,
+                        start_new_session=(os.name == "posix"),
+                    )
+                    deadline = time.monotonic() + startup_timeout
+                    while time.monotonic() < deadline:
+                        if proc.poll() is not None:
+                            last_err = f"process exited early (rc={proc.returncode})"
+                            break
+                        token = ""
+                        actual_port = port
+                        if api_json.is_file():
+                            try:
+                                info = json.loads(api_json.read_text(encoding="utf-8"))
+                            except (OSError, json.JSONDecodeError):
+                                time.sleep(0.1)
+                                continue
+                            if not isinstance(info, dict):
+                                time.sleep(0.1)
+                                continue
+                            token = str(info.get("token") or "")
+                            if isinstance(info.get("port"), int) and info["port"] > 0:
+                                actual_port = info["port"]
+                        status, payload, detail = _probe_backend_health(actual_port, health_path, token)
+                        if status == 200 and isinstance(payload, dict) and payload.get("ok") is True:
+                            healthy = True
+                            break
+                        last_err = f"HTTP {status}: {detail}" if status is not None else detail
+                        time.sleep(0.15)
+
+                    if healthy and settle_sec > 0:
+                        time.sleep(settle_sec)
+                        if proc.poll() is not None:
+                            healthy = False
+                            last_err = f"process crashed during post-health settle (rc={proc.returncode})"
+                finally:
+                    _terminate_proc_group(proc)
+
+            stderr_out = err_path.read_text(encoding="utf-8", errors="replace") if err_path.is_file() else ""
+            if not healthy:
+                extra = f" | stderr: {stderr_out.strip()[:260]}" if stderr_out.strip() else ""
+                errors.append(f"[{mid}] 干净环境冷启动健康检查失败: {last_err}{extra}")
+            else:
+                checked += 1
+                healthy_mods.add(mid)
+            if "Traceback (most recent call last):" in stderr_out:
+                errors.append(f"[{mid}] 后端运行/关闭期出现未捕获 Traceback: {stderr_out.strip()[:260]}")
+
+        if trap_log.is_file():
+            for raw in trap_log.read_text(encoding="utf-8").splitlines():
+                raw = raw.strip()
+                if not raw:
+                    continue
+                try:
+                    trap_events.append(json.loads(raw))
+                except json.JSONDecodeError:
+                    continue
+
+    seen_traps: dict[tuple[str, str], list[list[str]]] = {}
+    for ev in trap_events:
+        key = (str(ev.get("module") or "unknown"), str(ev.get("tool") or "unknown"))
+        seen_traps.setdefault(key, []).append(list(ev.get("argv") or []))
+
+    for (mod_id, tool), argvs in sorted(seen_traps.items()):
+        if (mod_id, tool) not in active_baseline:
+            sample_argv = " ".join(argvs[0][:6])
+            errors.append(
+                f"[{mod_id}] 干净环境未配置集成却静默调用了外部 CLI `{tool}` ({len(argvs)} 次，首条参数: {sample_argv!r})"
+            )
+
+    if resolved_out is not None:
+        for (b_mod, b_tool), reason in sorted(active_baseline.items()):
+            if b_mod in healthy_mods and (b_mod, b_tool) not in seen_traps:
+                resolved_out.append(f"{b_mod} -> {b_tool} ({reason})")
+
+    return {"checked": checked, "total": len(modules), "trap_events": len(trap_events)}, errors
+
+
 def main(argv: list[str] | None = None) -> int:
     args = list(argv) if argv is not None else sys.argv[1:]
     root = REPO_ROOT
@@ -577,7 +989,10 @@ def main(argv: list[str] | None = None) -> int:
         args = args[2:]
 
     if not args:
-        print("用法: verify_repo.py [--root DIR] <syntax|contracts|privacy|discover-tests|smoke-assert> ...", file=sys.stderr)
+        print(
+            "用法: verify_repo.py [--root DIR] <syntax|contracts|privacy|discover-tests|smoke-assert|smoke-backends> ...",
+            file=sys.stderr,
+        )
         return 2
 
     cmd = args[0]
@@ -605,13 +1020,16 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     if cmd == "privacy":
-        scanned, hits = scan_privacy(root)
+        resolved: list[str] = []
+        scanned, hits = scan_privacy(root, resolved_out=resolved)
         if hits:
-            print("  [FAIL] 发现疑似隐私路径或敏感凭证：", file=sys.stderr)
+            print("  [FAIL] 发现疑似隐私路径、资源 ID 或敏感凭证：", file=sys.stderr)
             for h in hits:
                 print(f"    - {h}", file=sys.stderr)
             return 1
         print(f"  Privacy scan OK: {scanned} text files clean (including non-ASCII paths)")
+        if resolved:
+            print(f"  [INFO] 已清理的历史基线项（可从 PRIVACY_KNOWN_BASELINE 移除）: {', '.join(resolved)}")
         return 0
 
     if cmd == "discover-tests":
@@ -632,6 +1050,21 @@ def main(argv: list[str] | None = None) -> int:
                 print(f"  [FAIL] {e}", file=sys.stderr)
             return 1
         print("  Smoke & sanitization assertions OK")
+        return 0
+
+    if cmd == "smoke-backends":
+        resolved_traps: list[str] = []
+        stats, errs = smoke_backends(root, resolved_out=resolved_traps)
+        if errs:
+            for e in errs:
+                print(f"  [FAIL] {e}", file=sys.stderr)
+            return 1
+        print(
+            f"  Backend clean-room smoke OK: {stats['checked']}/{stats['total']} modules HTTP 200, "
+            f"zero unexpected external CLI calls"
+        )
+        if resolved_traps:
+            print(f"  [INFO] 已清理的外呼基线项（可从 BACKEND_TRAP_BASELINE 移除）: {', '.join(resolved_traps)}")
         return 0
 
     print(f"未知子命令: {cmd}", file=sys.stderr)
