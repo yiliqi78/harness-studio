@@ -54,6 +54,25 @@ function hasFlag(name) {
   return args.includes(name);
 }
 
+function findUnknownArgs(allowedBoolFlags, allowedValueFlags) {
+  const unknown = [];
+  for (let i = 1; i < args.length; i += 1) {
+    const token = args[i];
+    if (allowedBoolFlags.has(token)) continue;
+    if (allowedValueFlags.has(token)) {
+      const next = args[i + 1];
+      if (next !== undefined && !next.startsWith('--')) i += 1;
+      continue;
+    }
+    if (token.startsWith('--') && token.includes('=')) {
+      const name = token.slice(0, token.indexOf('='));
+      if (allowedValueFlags.has(name)) continue;
+    }
+    unknown.push(token);
+  }
+  return unknown;
+}
+
 async function main() {
   if (cmd === 'launch') {
     const jsonOut = hasFlag('--json');
@@ -66,6 +85,11 @@ async function main() {
       }
       process.exit(1);
     };
+    const unknown = findUnknownArgs(new Set(['--dry-run', '--restart', '--json']), new Set(['--port']));
+    if (unknown.length > 0) {
+      emitLaunchErr(`未知参数：${unknown.join(', ')}（可用参数：--dry-run、--restart、--port <N>、--json）。`);
+      return;
+    }
     if (portOpt.present && (portOpt.missing || portOpt.value === '')) {
       emitLaunchErr('--port 需要指定端口号（0–65535，0 表示自动分配空闲端口）。');
       return;
@@ -379,6 +403,11 @@ async function main() {
   }
 
   if (cmd === 'config') {
+    const unknown = findUnknownArgs(new Set(), new Set(['--workspace', '--user-name', '--assistant-name', '--python-path']));
+    if (unknown.length > 0) {
+      console.error(`未知参数：${unknown.join(', ')}（可用参数：--workspace、--user-name、--assistant-name、--python-path）。`);
+      process.exit(1);
+    }
     const cfg = loadConfig();
     const updates = {};
     const wsOpt = readFlagOption('--workspace');

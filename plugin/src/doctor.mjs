@@ -237,8 +237,17 @@ function expandPathWithHome(raw, homeDir = os.homedir()) {
   return path.resolve(s);
 }
 
-function readModuleApiInfo(mod, homeDir = os.homedir()) {
-  const dataDir = expandPathWithHome(mod?.dataDir || '', homeDir);
+const MODULE_DATA_DIR_ENV_MAP = {
+  'role-manager': 'ROLE_MANAGER_DATA_DIR',
+  'daily-session-hub': 'SESSION_HUB_DATA_DIR',
+  'mind-pack': 'MIND_PACK_DATA_DIR',
+  'praise-me': 'PRAISE_ME_DATA_DIR',
+};
+
+function readModuleApiInfo(mod, homeDir = os.homedir(), env = process.env) {
+  const envKey = MODULE_DATA_DIR_ENV_MAP[mod?.id];
+  const rawDir = (envKey && env && env[envKey]) || mod?.dataDir || '';
+  const dataDir = expandPathWithHome(rawDir, homeDir);
   if (!dataDir) return null;
   const apiPath = path.join(dataDir, 'api.json');
   try {
@@ -249,27 +258,9 @@ function readModuleApiInfo(mod, homeDir = os.homedir()) {
   }
 }
 
-export async function probeModuleHealth(mod, opts = {}) {
-  const defaultPort = parseValidPort(mod?.port);
-  if (!defaultPort) {
-    return { port: null, listening: false, verified: false, state: 'none', service: null };
-  }
-  const homeDir = opts.homeDir || os.homedir();
-  const apiInfo = readModuleApiInfo(mod, homeDir);
-  const apiPort = parseValidPort(apiInfo?.port);
-  const probePortFn = typeof opts.probePortInUse === 'function' ? opts.probePortInUse : probePortInUse;
+const MAX_HEALTH_BODY_BYTES = 65536;
 
-  let targetPort = defaultPort;
-  let listening = await probePortFn(defaultPort);
-  if (!listening && apiPort && apiPort !== defaultPort) {
-    listening = await probePortFn(apiPort);
-    if (listening) targetPort = apiPort;
-  }
-  if (!listening) {
-    return { port: defaultPort, listening: false, verified: false, state: 'stopped', service: null };
-  }
-
-  const timeoutMs = Number.isFinite(opts.timeoutMs) ? opts.timeoutMs : 1200;
+function probeHealthOnPort(mod, targetPort, { apiInfo, apiPort, timeoutMs }) {
   const token = typeof apiInfo?.token === 'string' ? apiInfo.token.trim() : '';
   const authHeader = MODULE_AUTH_HEADER_MAP[mod.id] || '';
   const healthPath = String(mod?.backend?.healthPath || '/api/health');
@@ -280,53 +271,120 @@ export async function probeModuleHealth(mod, opts = {}) {
     headers[authHeader] = token;
   }
 
+  const occupied = (extra = {}) => ({ port: targetPort, listening: true, verified: false, state: 'occupied', service: null, ...extra });
+
   return new Promise((resolve) => {
+    let settled = false;
     let req;
+    const finish = (result) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(hardTimer);
+      resolve(result);
+    };
+    const hardTimer = setTimeout(() => {
+      try { req?.destroy(); } catch {}
+      finish(occupied());
+    }, timeoutMs);
+    hardTimer.unref?.();
+
     try {
       req = http.get(
         { hostname: '127.0.0.1', port: targetPort, path: healthPath, headers, agent: false, timeout: timeoutMs },
         (res) => {
           const chunks = [];
-          res.on('data', (c) => chunks.push(c));
+          let totalBytes = 0;
+          res.on('error', () => {
+            try { req.destroy(); } catch {}
+            finish(occupied());
+          });
+          res.on('close', () => {
+            if (!res.complete) finish(occupied());
+          });
+          res.on('data', (c) => {
+            if (settled) return;
+            totalBytes += c.length;
+            if (totalBytes > MAX_HEALTH_BODY_BYTES) {
+              try { req.destroy(); } catch {}
+              finish(occupied());
+              return;
+            }
+            chunks.push(c);
+          });
           res.on('end', () => {
             if (res.statusCode !== 200) {
-              resolve({ port: targetPort, listening: true, verified: false, state: 'occupied', service: null, httpStatus: res.statusCode });
+              finish(occupied({ httpStatus: res.statusCode }));
               return;
             }
             try {
               const body = JSON.parse(Buffer.concat(chunks).toString('utf8'));
               if (!body || typeof body !== 'object' || body.ok !== true) {
-                resolve({ port: targetPort, listening: true, verified: false, state: 'occupied', service: null });
+                finish(occupied());
                 return;
               }
               const svc = typeof body.service === 'string' && body.service.trim() ? body.service.trim() : null;
               if (svc !== mod.id) {
-                resolve({ port: targetPort, listening: true, verified: false, state: 'occupied', service: svc });
+                finish(occupied({ service: svc }));
                 return;
               }
-              resolve({ port: targetPort, listening: true, verified: true, state: 'online', service: svc });
+              finish({ port: targetPort, listening: true, verified: true, state: 'online', service: svc });
             } catch {
-              resolve({ port: targetPort, listening: true, verified: false, state: 'occupied', service: null });
+              finish(occupied());
             }
           });
         },
       );
     } catch {
-      resolve({ port: targetPort, listening: true, verified: false, state: 'occupied', service: null });
+      finish(occupied());
       return;
     }
     req.on('timeout', () => {
-      req.destroy();
-      resolve({ port: targetPort, listening: true, verified: false, state: 'occupied', service: null });
+      try { req.destroy(); } catch {}
+      finish(occupied());
     });
     req.on('error', (err) => {
       if (err && err.code === 'ECONNREFUSED') {
-        resolve({ port: targetPort, listening: false, verified: false, state: 'stopped', service: null });
+        finish({ port: targetPort, listening: false, verified: false, state: 'stopped', service: null });
         return;
       }
-      resolve({ port: targetPort, listening: true, verified: false, state: 'occupied', service: null });
+      finish(occupied());
     });
   });
+}
+
+export async function probeModuleHealth(mod, opts = {}) {
+  const defaultPort = parseValidPort(mod?.port);
+  if (!defaultPort) {
+    return { port: null, listening: false, verified: false, state: 'none', service: null };
+  }
+  const homeDir = opts.homeDir || os.homedir();
+  const env = opts.env || process.env;
+  const apiInfo = readModuleApiInfo(mod, homeDir, env);
+  const apiPort = parseValidPort(apiInfo?.port);
+  const probePortFn = typeof opts.probePortInUse === 'function' ? opts.probePortInUse : probePortInUse;
+  const timeoutMs = Number.isFinite(opts.timeoutMs) ? opts.timeoutMs : 1200;
+
+  const defaultListening = await probePortFn(defaultPort);
+  const defaultRes = defaultListening
+    ? await probeHealthOnPort(mod, defaultPort, { apiInfo, apiPort, timeoutMs })
+    : { port: defaultPort, listening: false, verified: false, state: 'stopped', service: null };
+
+  if (defaultRes.state === 'online') {
+    return defaultRes;
+  }
+
+  // Fallback to api.json port even when defaultPort is occupied (e.g., tiny-inbox binding ephemeral port)
+  if (apiPort && apiPort !== defaultPort) {
+    const altListening = await probePortFn(apiPort);
+    if (altListening) {
+      const altRes = await probeHealthOnPort(mod, apiPort, { apiInfo, apiPort, timeoutMs });
+      if (altRes.state === 'online' || !defaultListening) {
+        return altRes;
+      }
+    }
+  }
+
+  return defaultRes;
 }
 
 function probePortInUse(port, timeoutMs = 600) {
@@ -574,7 +632,7 @@ export async function runDoctor(opts = {}) {
   const probeModFn = typeof opts.probeModuleHealth === 'function' ? opts.probeModuleHealth : probeModuleHealth;
   const portMods = catalog.modules.filter((mod) => Boolean(mod.port));
   const probedEntries = await Promise.all(
-    portMods.map(async (mod) => [mod.id, await probeModFn(mod, { homeDir, probePortInUse: probePortFn })]),
+    portMods.map(async (mod) => [mod.id, await probeModFn(mod, { homeDir, env, probePortInUse: probePortFn })]),
   );
   const portStatus = Object.fromEntries(probedEntries);
 

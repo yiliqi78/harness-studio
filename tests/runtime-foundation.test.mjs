@@ -21,6 +21,7 @@ import {
   launchAntigravity,
   parseLaunchPort,
   planLaunch,
+  resolveAntigravityApp,
 } from '../plugin/src/launcher.mjs';
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -92,6 +93,19 @@ test('python-resolver prioritizes HARNESS_PYTHON_PATH over configuredPath and sa
   assert.equal(sanitizeDisplayPath('/opt/hs-home/foo', '/opt/hs-home/', 'darwin'), '~/foo');
   assert.equal(sanitizeDisplayPath('/opt/hs-home-2/foo', '/opt/hs-home', 'darwin'), '/opt/hs-home-2/foo');
   assert.equal(sanitizeDisplayPath('D:\\Work\\Demo\\bin\\python.exe', 'd:\\work\\demo\\', 'win32'), '~\\bin\\python.exe');
+
+  // uv discovery supports UV_PYTHON_INSTALL_DIR and Windows APPDATA\uv\python
+  const tmpUv = fs.mkdtempSync(path.join(os.tmpdir(), 'hs-uv-win-'));
+  try {
+    const appData = path.join(tmpUv, 'AppData', 'Roaming');
+    const winPy = path.join(appData, 'uv', 'python', 'cpython-3.12.9-windows-x86_64-none', 'python.exe');
+    fs.mkdirSync(path.dirname(winPy), { recursive: true });
+    fs.writeFileSync(winPy, '', 'utf8');
+    const winCands = buildPythonCandidates({ homeDir: tmpUv, platform: 'win32', env: { APPDATA: appData } });
+    assert.ok(winCands.some((c) => c.source === 'uv' && c.executable === winPy));
+  } finally {
+    fs.rmSync(tmpUv, { recursive: true, force: true });
+  }
 
   const onlyOld = resolvePythonBinary({
     candidates: [{ executable: 'python3', source: 'path' }],
@@ -193,6 +207,45 @@ test('probeModuleHealth verifies service identity, avoids token query/bearer lea
     );
     assert.equal(rStopped.state, 'stopped');
     assert.equal(rStopped.listening, false);
+
+    // 5) Fallback to api.json port when defaultPort is occupied by a foreign server (tiny-inbox ephemeral port)
+    fs.writeFileSync(path.join(dataDir, 'api.json'), JSON.stringify({ port: okPort, token }), 'utf8');
+    const rFallbackOnline = await probeModuleHealth(
+      { id: 'role-manager', port: foreignHtmlPort, dataDir: '~/.role-manager', backend: { healthPath: '/api/health' } },
+      { homeDir: tmpHome },
+    );
+    assert.equal(rFallbackOnline.state, 'online');
+    assert.equal(rFallbackOnline.verified, true);
+    assert.equal(rFallbackOnline.port, okPort);
+
+    // 6) Mid-body TCP reset & oversized streaming response must not crash Node or hang
+    const { server: resetSrv, port: resetPort } = await startTempServer((_req, res) => {
+      res.writeHead(200, { 'Content-Type': 'application/json', 'Content-Length': '200' });
+      res.write('{"ok":');
+      res.socket?.destroy();
+    });
+    const { server: bigSrv, port: bigPort } = await startTempServer((_req, res) => {
+      res.writeHead(200, { 'Content-Type': 'text/plain' });
+      res.end('x'.repeat(128 * 1024));
+    });
+    try {
+      const rReset = await probeModuleHealth(
+        { id: 'role-manager', port: resetPort, dataDir: '~/.nonexistent-mod', backend: { healthPath: '/api/health' } },
+        { homeDir: tmpHome, timeoutMs: 800 },
+      );
+      assert.equal(rReset.state, 'occupied');
+      assert.equal(rReset.verified, false);
+
+      const rBig = await probeModuleHealth(
+        { id: 'role-manager', port: bigPort, dataDir: '~/.nonexistent-mod', backend: { healthPath: '/api/health' } },
+        { homeDir: tmpHome, timeoutMs: 800 },
+      );
+      assert.equal(rBig.state, 'occupied');
+      assert.equal(rBig.verified, false);
+    } finally {
+      await closeServer(resetSrv);
+      await closeServer(bigSrv);
+    }
   } finally {
     await closeServer(okSrv);
     await closeServer(foreignHtmlSrv);
@@ -243,6 +296,10 @@ test('launcher quotes commands, strips ELECTRON_RUN_AS_NODE, probes explicit por
 
   const winCmd = buildLaunchCommand({ platform: 'win32', appPath: 'C:\\Program Files\\Antigravity\\Antigravity.exe', port: 9222 });
   assert.equal(winCmd.display, 'set ELECTRON_RUN_AS_NODE= && "C:\\Program Files\\Antigravity\\Antigravity.exe" --remote-debugging-port=9222');
+  assert.equal(
+    resolveAntigravityApp({ platform: 'darwin', homeDir: '/opt/hs-home', env: { ANTIGRAVITY_APP_PATH: '~/Applications/Antigravity.app' } }),
+    path.join('/opt/hs-home', 'Applications/Antigravity.app'),
+  );
 
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'hs-launch-'));
   try {
@@ -270,18 +327,19 @@ test('launcher quotes commands, strips ELECTRON_RUN_AS_NODE, probes explicit por
     assert.equal(p2.action, 'needs_restart');
     assert.equal(p2.ok, false);
 
-    // 3) Restart flow with explicit --port 9333 strips ELECTRON_RUN_AS_NODE and probes 9333 directly
+    // 3) Restart flow strips ELECTRON_RUN_AS_NODE case-insensitively and polls DevToolsActivePort even with stale AGY_CDP_PORT
     let running = true;
     let launchedEnv = null;
     let launchedCmd = null;
     const probedPorts = [];
     const p3 = await launchAntigravity({
       env: {
-        ELECTRON_RUN_AS_NODE: '1',
-        HARNESS_STUDIO_PORT_FILE: path.join(tmpDir, 'missing-port'),
+        electron_run_as_node: '1',
+        AGY_CDP_PORT: '9222',
+        HARNESS_STUDIO_PORT_FILE: portFile,
       },
       platform: 'darwin',
-      port: 9333,
+      port: 0,
       restart: true,
       skipAppExistsCheck: true,
       waitTimeoutMs: 2000,
@@ -296,17 +354,18 @@ test('launcher quotes commands, strips ELECTRON_RUN_AS_NODE, probes explicit por
       },
       probeCdp: async (port) => {
         if (launchedCmd) probedPorts.push(port);
-        return (launchedCmd && port === 9333)
+        return (launchedCmd && port === 53680)
           ? { reachable: true, targets: 1, workbenchTargets: 1, error: null }
           : { reachable: false, targets: 0, workbenchTargets: 0, error: 'ECONNREFUSED' };
       },
     });
     assert.equal(p3.ok, true);
     assert.equal(p3.action, 'launched');
-    assert.equal(p3.cdpPort, 9333);
+    assert.equal(p3.cdpPort, 53680);
     assert.equal(launchedEnv.ELECTRON_RUN_AS_NODE, undefined);
-    assert.ok(launchedCmd.args.includes('--remote-debugging-port=9333'));
-    assert.ok(probedPorts.includes(9333));
+    assert.equal(launchedEnv.electron_run_as_node, undefined);
+    assert.ok(launchedCmd.args.includes('--remote-debugging-port=0'));
+    assert.ok(probedPorts.includes(53680));
 
     // 4) Non-darwin missing binary returns structured launch_failed instead of unhandled spawn error crash
     const pMissingBin = await launchAntigravity({
@@ -376,6 +435,31 @@ test('CLI config --python-path and CLI launch validate flags and emit JSON error
     }
     assert.equal(portErrJson.ok, false);
     assert.equal(portErrJson.action, 'invalid_args');
+
+    // Unknown/mistyped flags in launch and config must fail instead of silently running
+    let typoLaunchErr = null;
+    try {
+      execFileSync(process.execPath, [CLI_PATH, 'launch', '--dryrun', '--json'], {
+        env,
+        encoding: 'utf8',
+        stdio: 'pipe',
+        timeout: 10000,
+      });
+      assert.fail('expected launch --dryrun --json to fail');
+    } catch (err) {
+      typoLaunchErr = JSON.parse(err.stdout);
+    }
+    assert.equal(typoLaunchErr.ok, false);
+    assert.equal(typoLaunchErr.action, 'invalid_args');
+
+    assert.throws(() => {
+      execFileSync(process.execPath, [CLI_PATH, 'config', '--pythonpath', fakePy], {
+        env,
+        encoding: 'utf8',
+        stdio: 'pipe',
+        timeout: 10000,
+      });
+    });
 
     // Dry-run launch with --json (tolerates host running Antigravity without CDP -> needs_restart)
     let parsedLaunch = null;

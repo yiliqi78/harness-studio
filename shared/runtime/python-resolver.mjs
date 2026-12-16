@@ -78,27 +78,41 @@ function expandHome(raw, homeDir) {
   return s;
 }
 
-function listUvCandidates(homeDir, platform) {
-  const uvRoot = path.join(homeDir, '.local', 'share', 'uv', 'python');
-  let entries;
-  try {
-    entries = fs.readdirSync(uvRoot, { withFileTypes: true });
-  } catch {
-    return [];
+function listUvCandidates(homeDir, platform, env = process.env) {
+  const roots = [];
+  const addRoot = (raw) => {
+    const exp = expandHome(raw, homeDir);
+    if (exp && !roots.includes(exp)) roots.push(exp);
+  };
+  if (env.UV_PYTHON_INSTALL_DIR) addRoot(env.UV_PYTHON_INSTALL_DIR);
+  if (platform === 'win32') {
+    addRoot(path.join(env.APPDATA || path.join(homeDir, 'AppData', 'Roaming'), 'uv', 'python'));
+  } else {
+    addRoot(path.join(env.XDG_DATA_HOME || path.join(homeDir, '.local', 'share'), 'uv', 'python'));
   }
+  addRoot(path.join(homeDir, '.local', 'share', 'uv', 'python'));
+
   const scored = [];
-  for (const ent of entries) {
-    if (!ent.isDirectory() && !ent.isSymbolicLink()) continue;
-    const m = /^cpython-(\d+)\.(\d+)(?:\.(\d+))?/i.exec(ent.name);
-    if (!m) continue;
-    const major = Number(m[1]);
-    const minor = Number(m[2]);
-    const patch = m[3] ? Number(m[3]) : 0;
-    if (!isSupportedPythonVersion({ major, minor })) continue;
-    const binPath = platform === 'win32'
-      ? path.join(uvRoot, ent.name, 'python.exe')
-      : path.join(uvRoot, ent.name, 'bin', 'python3');
-    scored.push({ major, minor, patch, binPath });
+  for (const uvRoot of roots) {
+    let entries;
+    try {
+      entries = fs.readdirSync(uvRoot, { withFileTypes: true });
+    } catch {
+      continue;
+    }
+    for (const ent of entries) {
+      if (!ent.isDirectory() && !ent.isSymbolicLink()) continue;
+      const m = /^cpython-(\d+)\.(\d+)(?:\.(\d+))?/i.exec(ent.name);
+      if (!m) continue;
+      const major = Number(m[1]);
+      const minor = Number(m[2]);
+      const patch = m[3] ? Number(m[3]) : 0;
+      if (!isSupportedPythonVersion({ major, minor })) continue;
+      const binPath = platform === 'win32'
+        ? path.join(uvRoot, ent.name, 'python.exe')
+        : path.join(uvRoot, ent.name, 'bin', 'python3');
+      scored.push({ major, minor, patch, binPath });
+    }
   }
   scored.sort((a, b) => b.major - a.major || b.minor - a.minor || b.patch - a.patch);
   return scored.map((s) => s.binPath);
@@ -173,7 +187,7 @@ export function buildPythonCandidates(opts = {}) {
     }
   }
 
-  for (const uvBin of listUvCandidates(homeDir, platform)) {
+  for (const uvBin of listUvCandidates(homeDir, platform, env)) {
     push(uvBin, 'uv', true);
   }
   if (platform === 'darwin') {

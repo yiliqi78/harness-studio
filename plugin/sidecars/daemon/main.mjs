@@ -56,12 +56,16 @@ function buildModuleEnv(cfg) {
   };
 }
 
+function isProcRunning(proc) {
+  return Boolean(proc && proc.exitCode === null && proc.signalCode === null);
+}
+
 function getRuntimeSummary() {
   const out = {};
   for (const mod of catalog.modules) {
     const entry = managedProcs.get(mod.id);
-    const backendAlive = Boolean(entry?.backend && entry.backend.exitCode === null && !entry.backend.killed);
-    const sidecarAlive = Boolean(entry?.sidecar && entry.sidecar.exitCode === null && !entry.sidecar.killed);
+    const backendAlive = isProcRunning(entry?.backend);
+    const sidecarAlive = isProcRunning(entry?.sidecar);
     out[mod.id] = {
       running: Boolean(entry && (backendAlive || sidecarAlive)),
       backendAlive,
@@ -72,56 +76,98 @@ function getRuntimeSummary() {
   return out;
 }
 
-function stopModule(moduleId) {
-  const entry = managedProcs.get(moduleId);
-  if (!entry) return;
-  managedProcs.delete(moduleId);
-  for (const proc of [entry.sidecar, entry.backend]) {
-    if (!proc || proc.killed || proc.exitCode !== null) continue;
-    try { proc.kill('SIGTERM'); } catch {}
-    setTimeout(() => {
-      if (proc.exitCode === null && !proc.killed) {
+function terminateProc(proc, graceMs = 3000) {
+  if (!isProcRunning(proc)) return Promise.resolve();
+  return new Promise((resolve) => {
+    let settled = false;
+    let killTimer = null;
+    let hardTimer = null;
+    const finish = () => {
+      if (settled) return;
+      settled = true;
+      proc.off('exit', finish);
+      proc.off('close', finish);
+      if (killTimer) clearTimeout(killTimer);
+      if (hardTimer) clearTimeout(hardTimer);
+      resolve();
+    };
+    proc.once('exit', finish);
+    proc.once('close', finish);
+    try {
+      proc.kill('SIGTERM');
+    } catch {
+      finish();
+      return;
+    }
+    killTimer = setTimeout(() => {
+      if (isProcRunning(proc)) {
         try { proc.kill('SIGKILL'); } catch {}
       }
-    }, 3000);
-  }
-  log(`stopped module ${moduleId}`);
+    }, graceMs);
+    killTimer.unref?.();
+    hardTimer = setTimeout(finish, graceMs + 1000);
+    hardTimer.unref?.();
+  });
 }
 
-function startModule(mod, cfg, resolvedPyBin = null) {
+function stopModule(moduleId) {
+  const entry = managedProcs.get(moduleId);
+  if (!entry) return Promise.resolve();
+  managedProcs.delete(moduleId);
+  return Promise.all([
+    terminateProc(entry.sidecar, 3000),
+    terminateProc(entry.backend, 3000),
+  ]).then(() => {
+    log(`stopped module ${moduleId}`);
+  });
+}
+
+let pythonWarnedMissing = false;
+
+function startModule(mod, cfg, resolvedPyRes = null) {
   if (managedProcs.has(mod.id)) return;
   const env = buildModuleEnv(cfg);
-  const entry = { backend: null, sidecar: null, startedAt: new Date().toISOString() };
+  const entry = { backend: null, sidecar: null, pyBin: null, startedAt: new Date().toISOString() };
   managedProcs.set(mod.id, entry);
 
-  // 1) Start Python backend if declared
+  // 1) Start Python backend if declared and supported Python >= 3.10 is available
   if (mod.backend && mod.backend.cli) {
     const cliAbs = path.join(REPO_ROOT, mod.backend.cli);
     if (fs.existsSync(cliAbs)) {
-      const pyBin = resolvedPyBin || resolvePythonBinary({ configuredPath: cfg.pythonPath, env }).executable || 'python3';
-      if (Array.isArray(mod.backend.initArgs) && mod.backend.initArgs.length > 0) {
-        try {
-          spawnSync(pyBin, [cliAbs, ...mod.backend.initArgs], {
-            env,
-            stdio: 'ignore',
-            timeout: 8000,
-          });
-        } catch {}
-      }
-      const py = spawn(pyBin, [cliAbs, ...mod.backend.serveArgs], {
-        env,
-        stdio: ['ignore', 'pipe', 'pipe'],
-      });
-      entry.backend = py;
-      py.stderr.on('data', (chunk) => {
-        const txt = String(chunk).trim();
-        if (txt) log(`[${mod.id}:py]`, txt.slice(0, 240));
-      });
-      py.on('exit', (code) => {
-        if (!shuttingDown && managedProcs.get(mod.id) === entry) {
-          log(`[${mod.id}:py] exited (${code})`);
+      const pyRes = resolvedPyRes || resolvePythonBinary({ configuredPath: cfg.pythonPath, env });
+      if (pyRes && pyRes.ok && pyRes.executable) {
+        const pyBin = pyRes.executable;
+        entry.pyBin = pyBin;
+        if (Array.isArray(mod.backend.initArgs) && mod.backend.initArgs.length > 0) {
+          try {
+            spawnSync(pyBin, [cliAbs, ...mod.backend.initArgs], {
+              env,
+              stdio: 'ignore',
+              timeout: 8000,
+            });
+          } catch {}
         }
-      });
+        const py = spawn(pyBin, [cliAbs, ...mod.backend.serveArgs], {
+          env,
+          stdio: ['ignore', 'pipe', 'pipe'],
+        });
+        entry.backend = py;
+        py.on('error', (err) => {
+          log(`[${mod.id}:py] spawn error:`, err?.message || err);
+        });
+        py.stderr.on('data', (chunk) => {
+          const txt = String(chunk).trim();
+          if (txt) log(`[${mod.id}:py]`, txt.slice(0, 240));
+        });
+        py.on('exit', (code) => {
+          if (!shuttingDown && managedProcs.get(mod.id) === entry) {
+            log(`[${mod.id}:py] exited (${code})`);
+          }
+        });
+      } else if (!pythonWarnedMissing) {
+        pythonWarnedMissing = true;
+        log('未检测到可用 Python >= 3.10，已跳过 Python 后端启动（请安装 Python >= 3.10 或运行 harness-studio config --python-path 指定解释器）。');
+      }
     }
   }
 
@@ -135,6 +181,9 @@ function startModule(mod, cfg, resolvedPyBin = null) {
         stdio: ['ignore', 'pipe', 'pipe'],
       });
       entry.sidecar = nodeProc;
+      nodeProc.on('error', (err) => {
+        log(`[${mod.id}:node] spawn error:`, err?.message || err);
+      });
       nodeProc.stderr.on('data', (chunk) => {
         const txt = String(chunk).trim();
         if (txt) log(`[${mod.id}:node]`, txt.slice(0, 240));
@@ -150,24 +199,54 @@ function startModule(mod, cfg, resolvedPyBin = null) {
   log(`started module ${mod.id}`);
 }
 
-function reconcileModules() {
+let reconcilePromise = null;
+let reconcilePending = false;
+
+async function reconcileOnce() {
   if (shuttingDown) return;
   const cfg = loadConfig();
   const conflicts = cfg.autoSkipLegacyConflicts ? detectLegacyPluginConflicts() : [];
   const conflictIds = new Set(conflicts.map((c) => c.moduleId));
-  let pyBin = null;
+  let pyRes = null;
 
   for (const mod of catalog.modules) {
+    if (shuttingDown) return;
     const wantOn = Boolean(cfg.enabledModules?.[mod.id]) && !conflictIds.has(mod.id);
     if (wantOn) {
-      if (!managedProcs.has(mod.id) && mod.backend && mod.backend.cli && !pyBin) {
-        pyBin = resolvePythonBinary({ configuredPath: cfg.pythonPath, env: buildModuleEnv(cfg) }).executable || 'python3';
+      const needsPy = Boolean(mod.backend && mod.backend.cli);
+      if (needsPy && !pyRes) {
+        pyRes = resolvePythonBinary({ configuredPath: cfg.pythonPath, env: buildModuleEnv(cfg) });
+        if (pyRes.ok) pythonWarnedMissing = false;
       }
-      startModule(mod, cfg, pyBin);
+      const existing = managedProcs.get(mod.id);
+      const desiredPyBin = needsPy && pyRes?.ok ? pyRes.executable : null;
+      if (existing && needsPy && existing.pyBin !== desiredPyBin) {
+        log(`restarting module ${mod.id} due to pythonPath change (${existing.pyBin || 'none'} -> ${desiredPyBin || 'none'})`);
+        await stopModule(mod.id);
+        if (shuttingDown) return;
+      }
+      startModule(mod, cfg, pyRes);
     } else {
-      stopModule(mod.id);
+      await stopModule(mod.id);
     }
   }
+}
+
+async function reconcileModules() {
+  if (shuttingDown) return;
+  if (reconcilePromise) {
+    reconcilePending = true;
+    return reconcilePromise;
+  }
+  reconcilePromise = (async () => {
+    do {
+      reconcilePending = false;
+      await reconcileOnce();
+    } while (reconcilePending && !shuttingDown);
+  })().finally(() => {
+    reconcilePromise = null;
+  });
+  return reconcilePromise;
 }
 
 async function handleRpc(rawPayload, session) {
@@ -208,7 +287,7 @@ async function handleRpc(rawPayload, session) {
       }
       const next = saveConfig(updates);
       if (updates.workspaceDir) lastDoctorReport = null;
-      reconcileModules();
+      await reconcileModules();
       res = { ok: true, config: next, theme, runtime: getRuntimeSummary() };
     } else if (action === 'saveIdentity') {
       const updates = {
@@ -261,7 +340,7 @@ async function handleRpc(rawPayload, session) {
     } else if (action === 'runUpdate') {
       const upd = performUpdate({ dryRun: Boolean(payload?.dryRun) });
       if (upd.ok && upd.updated && !upd.impact?.needsAppRestart && upd.impact?.affectedModules?.length) {
-        try { reconcileModules(); } catch {}
+        try { await reconcileModules(); } catch {}
       }
       res = upd;
     }
@@ -341,7 +420,10 @@ function watchConfigFile() {
     fs.watch(dir, (_, filename) => {
       if (filename && filename !== 'config.json') return;
       clearTimeout(debounce);
-      debounce = setTimeout(() => { lastDoctorReport = null; reconcileModules(); }, 400);
+      debounce = setTimeout(() => {
+        lastDoctorReport = null;
+        reconcileModules().catch((err) => log('reconcile error:', err?.message || err));
+      }, 400);
     });
   } catch {}
 }
@@ -366,7 +448,7 @@ process.on('SIGTERM', shutdown);
 async function boot() {
   log(`starting Harness Studio v${catalog.version} (repo: ${REPO_ROOT})`);
   lastDoctorReport = await runDoctor();
-  reconcileModules();
+  await reconcileModules();
   watchConfigFile();
   await pollCdp();
   setInterval(pollCdp, 5000);

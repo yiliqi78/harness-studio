@@ -9,10 +9,18 @@ import {
   readCdpPortInfo,
 } from './doctor.mjs';
 
+function expandHomePath(raw, homeDir) {
+  const s = String(raw || '').trim();
+  if (!s) return '';
+  if (s === '~') return homeDir;
+  if (s.startsWith('~/') || s.startsWith('~\\')) return path.join(homeDir, s.slice(2));
+  return s;
+}
+
 export function resolveAntigravityApp(opts = {}) {
   const platform = opts.platform || process.platform;
   const homeDir = opts.homeDir || os.homedir();
-  const explicit = String(opts.appPath || (opts.env || process.env).ANTIGRAVITY_APP_PATH || '').trim();
+  const explicit = expandHomePath(opts.appPath || (opts.env || process.env).ANTIGRAVITY_APP_PATH || '', homeDir);
   if (explicit) return explicit;
 
   if (platform === 'darwin') {
@@ -246,8 +254,11 @@ export async function launchAntigravity(opts = {}) {
     }
   }
 
-  const spawnEnv = { ...env };
-  delete spawnEnv.ELECTRON_RUN_AS_NODE;
+  const spawnEnv = {};
+  for (const [k, v] of Object.entries(env)) {
+    if (k.toUpperCase() === 'ELECTRON_RUN_AS_NODE') continue;
+    spawnEnv[k] = v;
+  }
 
   try {
     if (typeof opts.spawnLaunch === 'function') {
@@ -273,11 +284,14 @@ export async function launchAntigravity(opts = {}) {
   }
 
   const deadline = Date.now() + waitTimeoutMs;
+  const envWithoutCdpPort = { ...env, AGY_CDP_PORT: '' };
   while (Date.now() < deadline) {
     const info = readCdpPortInfo({ env, platform, homeDir });
+    const fileInfo = readCdpPortInfo({ env: envWithoutCdpPort, platform, homeDir });
     const portsToProbe = [];
     if (requestedPort > 0) portsToProbe.push(requestedPort);
     if (info.cdpPort && !portsToProbe.includes(info.cdpPort)) portsToProbe.push(info.cdpPort);
+    if (fileInfo.cdpPort && !portsToProbe.includes(fileInfo.cdpPort)) portsToProbe.push(fileInfo.cdpPort);
     for (const candidatePort of portsToProbe) {
       const probe = await probeFn(candidatePort);
       if (probe?.reachable && probe?.workbenchTargets > 0) {
@@ -298,6 +312,8 @@ export async function launchAntigravity(opts = {}) {
     ...plan,
     ok: true,
     action: 'launched_pending_cdp',
+    cdpPort: null,
+    workbenchTargets: 0,
     message: '已触发 Antigravity 启动，但工作台窗口仍在加载中；稍等片刻后运行 harness-studio doctor 核验 CDP 状态。',
   };
 }
