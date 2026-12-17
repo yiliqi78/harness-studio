@@ -26,11 +26,34 @@ import os
 import re
 import sqlite3
 import stat as stat_mod
+import threading
 import time
 from contextlib import contextmanager
 from datetime import date
 from pathlib import Path
 from typing import Any, Iterator
+
+try:
+    import fcntl  # type: ignore[import-not-found]
+except ImportError:
+    fcntl = None  # type: ignore[assignment]
+
+try:
+    import msvcrt  # type: ignore[import-not-found]
+except ImportError:
+    msvcrt = None  # type: ignore[assignment]
+
+_SYNC_THREAD_LOCKS_GUARD = threading.Lock()
+_SYNC_THREAD_LOCKS: dict[str, threading.Lock] = {}
+
+
+def _get_sync_thread_lock(lock_key: str) -> threading.Lock:
+    with _SYNC_THREAD_LOCKS_GUARD:
+        lock = _SYNC_THREAD_LOCKS.get(lock_key)
+        if lock is None:
+            lock = threading.Lock()
+            _SYNC_THREAD_LOCKS[lock_key] = lock
+        return lock
 
 SCHEMA_VERSION = 1
 MAX_FILE_BYTES = 512 * 1024  # 512 KiB per indexed / diffed text file
@@ -407,14 +430,15 @@ def _collect_session_records(hub_db: Path, pack_db: Path) -> tuple[list[dict[str
     its *_ok flag is False so sync() preserves previously indexed rows instead of wiping them.
     """
     records: list[dict[str, Any]] = []
-    seen_note_ids: set[str] = set()
+    pack_authoritative = False
 
-    # 1. Mind Pack notes (preferred source for notes)
+    # 1. Mind Pack notes (authoritative notes store once pack.db with notes table exists)
     pconn, pack_ok = _connect_readonly_sqlite(pack_db)
     if pconn is not None:
         try:
             cols = _table_columns(pconn, "notes")
             if {"id", "content"}.issubset(cols):
+                pack_authoritative = True
                 tag_col = "tag" if "tag" in cols else "'' AS tag"
                 upd_col = "updated_at" if "updated_at" in cols else "0 AS updated_at"
                 rows = pconn.execute(f"SELECT id, content, {tag_col}, {upd_col} FROM notes").fetchall()
@@ -423,7 +447,6 @@ def _collect_session_records(hub_db: Path, pack_db: Path) -> tuple[list[dict[str
                     content = str(r["content"] or "").strip()
                     if not nid or not content:
                         continue
-                    seen_note_ids.add(nid)
                     tag = str(r["tag"] or "").strip()
                     first_line = _first_title(content, f"便签 {nid[:8]}")
                     title = f"[{tag}] {first_line}" if tag else first_line
@@ -551,8 +574,9 @@ def _collect_session_records(hub_db: Path, pack_db: Path) -> tuple[list[dict[str
             except sqlite3.Error:
                 hub_ok = False
 
-            # 2c. legacy hub.db notes (skip backfill when pack.db errored transiently)
-            if pack_ok:
+            # 2c. legacy hub.db notes (only when pack.db is absent/uninitialized; once pack.db
+            # has migrated notes, pack.db is the sole authoritative notes store so deletions never resurrect)
+            if pack_ok and not pack_authoritative:
                 try:
                     cols = _table_columns(hconn, "notes")
                     if {"id", "content"}.issubset(cols):
@@ -564,7 +588,7 @@ def _collect_session_records(hub_db: Path, pack_db: Path) -> tuple[list[dict[str
                         for r in rows:
                             nid = str(r["id"] or "").strip()
                             content = str(r["content"] or "").strip()
-                            if not nid or not content or nid in seen_note_ids:
+                            if not nid or not content:
                                 continue
                             tag = str(r["tag"] or "").strip()
                             first_line = _first_title(content, f"便签 {nid[:8]}")
@@ -663,10 +687,50 @@ class LocalSearchIndex:
         self.workspace = resolve_workspace(workspace_dir)
         self.workspace_key = workspace_namespace(self.workspace)
         self.db_file = cache_db_path(cache_dir)
+        self.sync_lock_file = self.db_file.parent / f"sync-{self.workspace_key}.lock"
         self.hub_db = Path(hub_db).expanduser() if hub_db is not None else default_hub_db()
         self.pack_db = Path(pack_db).expanduser() if pack_db is not None else default_pack_db()
         self._force_fts_mode = force_fts_mode
         self.fts_mode = self._init_schema()
+
+    @contextmanager
+    def _workspace_sync_lock(self) -> Iterator[None]:
+        """Workspace-scoped single-writer lock across threads and processes (snapshot -> commit)."""
+        tlock = _get_sync_thread_lock(str(self.sync_lock_file))
+        tlock.acquire()
+        fd: int | None = None
+        locked_posix = False
+        locked_win = False
+        try:
+            self.sync_lock_file.parent.mkdir(parents=True, exist_ok=True)
+            open_flags = os.O_CREAT | os.O_RDWR | getattr(os, "O_NOFOLLOW", 0)
+            fd = os.open(str(self.sync_lock_file), open_flags, 0o600)
+            if fcntl is not None:
+                fcntl.flock(fd, fcntl.LOCK_EX)
+                locked_posix = True
+            elif msvcrt is not None:
+                os.lseek(fd, 0, os.SEEK_SET)
+                if os.fstat(fd).st_size == 0:
+                    os.write(fd, b"0")
+                    os.lseek(fd, 0, os.SEEK_SET)
+                msvcrt.locking(fd, msvcrt.LK_LOCK, 1)
+                locked_win = True
+            yield
+        finally:
+            if fd is not None:
+                try:
+                    if locked_posix and fcntl is not None:
+                        fcntl.flock(fd, fcntl.LOCK_UN)
+                    elif locked_win and msvcrt is not None:
+                        os.lseek(fd, 0, os.SEEK_SET)
+                        msvcrt.locking(fd, msvcrt.LK_UNLCK, 1)
+                except OSError:
+                    pass
+                try:
+                    os.close(fd)
+                except OSError:
+                    pass
+            tlock.release()
 
     @contextmanager
     def _connect(self) -> Iterator[sqlite3.Connection]:
@@ -856,13 +920,21 @@ class LocalSearchIndex:
         _allow_reset: bool = True,
     ) -> dict[str, Any]:
         """Incrementally sync workspace files and hub.db/pack.db records into local-index.db."""
-        try:
-            return self._sync_once(force=force, max_age_sec=max_age_sec)
-        except sqlite3.DatabaseError as exc:
-            if _allow_reset and _is_corrupt_sqlite_error(exc):
-                self._reset_corrupt_cache()
-                return self.sync(force=True, max_age_sec=0.0, _allow_reset=False)
-            raise
+        with self._workspace_sync_lock():
+            cur_force = force
+            cur_age = max_age_sec
+            attempts = 2 if _allow_reset else 1
+            for attempt in range(attempts):
+                try:
+                    return self._sync_once(force=cur_force, max_age_sec=cur_age)
+                except sqlite3.DatabaseError as exc:
+                    if attempt == 0 and _allow_reset and _is_corrupt_sqlite_error(exc):
+                        self._reset_corrupt_cache()
+                        cur_force = True
+                        cur_age = 0.0
+                        continue
+                    raise
+            raise RuntimeError("unreachable")
 
     def _sync_once(self, *, force: bool = False, max_age_sec: float = DEFAULT_FRESH_SECONDS) -> dict[str, Any]:
         t0 = time.perf_counter()
@@ -1049,7 +1121,8 @@ class LocalSearchIndex:
                 return self._collect_stats(conn)
         except sqlite3.DatabaseError as exc:
             if _allow_reset and _is_corrupt_sqlite_error(exc):
-                self._reset_corrupt_cache()
+                with self._workspace_sync_lock():
+                    self._reset_corrupt_cache()
                 return self.stats(_allow_reset=False)
             raise
 
@@ -1181,7 +1254,8 @@ class LocalSearchIndex:
                     rows = sorted(candidates, key=_rank, reverse=True)[:clamped_limit]
         except sqlite3.DatabaseError as exc:
             if _allow_reset and _is_corrupt_sqlite_error(exc):
-                self._reset_corrupt_cache()
+                with self._workspace_sync_lock():
+                    self._reset_corrupt_cache()
                 if auto_sync:
                     self.sync(force=True, max_age_sec=0.0, _allow_reset=False)
                 return self.search(

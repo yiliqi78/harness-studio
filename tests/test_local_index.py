@@ -406,14 +406,12 @@ class TestLocalSearchIndex(unittest.TestCase):
         self.assertEqual(len(idx.search("机制下沉拍板记录", scope="sessions")["items"]), 1)
 
         # Simulate transient corrupt/unreadable pack.db:
-        # existing pack:* AND hub:note:* rows are preserved, while hub's stale duplicate note-shared does NOT flood back
-        self.assertEqual(len(idx.search("仅存在于 hub.db", scope="sessions", auto_sync=False)["items"]), 1)
+        # existing pack:* rows are preserved, while hub's stale duplicate note-shared does NOT flood back
         tricky_pack.write_bytes(b"NOT_A_VALID_SQLITE_HEADER")
         partial_res = idx.sync(force=False, max_age_sec=0.0)
         self.assertTrue(partial_res["ok"])
         self.assertTrue(partial_res["partial"])
         self.assertEqual(len(idx.search("机制下沉拍板记录", scope="sessions", auto_sync=False)["items"]), 1)
-        self.assertEqual(len(idx.search("仅存在于 hub.db", scope="sessions", auto_sync=False)["items"]), 1)
         self.assertEqual(idx.search("旧版 hub 便签内容", scope="sessions", auto_sync=False)["items"], [])
 
         # Restore pack.db and break hub.db via broken symlink -> hub:* preserved while pack:* succeeds
@@ -465,6 +463,8 @@ class TestLocalSearchIndex(unittest.TestCase):
                 os.environ["HARNESS_STUDIO_HOME"] = old_home
 
     def test_sessions_aggregation_and_note_deduplication(self) -> None:
+        # 1. When pack.db is present (Mind Pack active), pack.db is authoritative for notes:
+        #    deleted migrated notes in pack.db NEVER resurrect from stale hub.db copies.
         idx = self._make_index(with_dbs=True)
         idx.sync(force=True)
 
@@ -476,9 +476,92 @@ class TestLocalSearchIndex(unittest.TestCase):
         self.assertIn("pack.db", shared_new["items"][0]["rel_path"])
 
         self.assertEqual(idx.search("旧版 hub 便签内容", scope="sessions")["items"], [])
-        self.assertEqual(len(idx.search("仅存在于 hub.db", scope="sessions")["items"]), 1)
+        self.assertEqual(idx.search("仅存在于 hub.db", scope="sessions")["items"], [])
         self.assertEqual(len(idx.search("cdp-core.cjs", scope="sessions")["items"]), 1)
         self.assertEqual(len(idx.search("403 只读保护", scope="sessions")["items"]), 1)
+
+        # Delete the migrated note in pack.db -> must vanish permanently (not reappear as hub:note:*)
+        pconn = sqlite3.connect(str(self.pack_db))
+        pconn.execute("DELETE FROM notes WHERE id = 'note-shared'")
+        pconn.commit()
+        pconn.close()
+        idx.sync(force=True)
+        self.assertEqual(idx.search("机制下沉拍板记录", scope="sessions", auto_sync=False)["items"], [])
+        self.assertEqual(idx.search("旧版 hub 便签内容", scope="sessions", auto_sync=False)["items"], [])
+
+        # 2. When pack.db does NOT exist (legacy user without Mind Pack), hub.db notes ARE indexed
+        legacy_idx = local_index.LocalSearchIndex(
+            self.ws,
+            cache_dir=self.root / "cache-legacy-only",
+            hub_db=self.hub_db,
+            pack_db=self.root / "no-pack.db",
+        )
+        legacy_idx.sync(force=True)
+        self.assertEqual(len(legacy_idx.search("仅存在于 hub.db", scope="sessions", auto_sync=False)["items"]), 1)
+        self.assertEqual(len(legacy_idx.search("旧版 hub 便签内容", scope="sessions", auto_sync=False)["items"]), 1)
+
+    def test_concurrent_sync_serialized_prevents_stale_overwrite(self) -> None:
+        import threading
+        from unittest import mock
+
+        idx1 = self._make_index(with_dbs=False)
+        idx2 = self._make_index(with_dbs=False)
+        doc = self.ws / "01_Docs" / "security.md"
+        doc.write_text("# 并发基线\n- OLD_CONCURRENT_TOKEN\n", encoding="utf-8")
+        idx1.sync(force=True)
+
+        entered = threading.Event()
+        release = threading.Event()
+        orig_read = local_index._read_regular_file_readonly
+        paused_once = False
+        order: list[str] = []
+
+        def slow_read(path: Path, **kwargs: Any) -> dict[str, Any]:
+            nonlocal paused_once
+            res = orig_read(path, **kwargs)
+            if not paused_once and path.name == "security.md":
+                paused_once = True
+                # t1 has already read OLD_CONCURRENT_TOKEN into memory
+                entered.set()
+                release.wait(timeout=5.0)
+            return res
+
+        t1_err: list[BaseException] = []
+        t2_err: list[BaseException] = []
+
+        def run_first() -> None:
+            try:
+                idx1.sync(force=True)
+                order.append("t1_done")
+            except BaseException as exc:  # pragma: no cover
+                t1_err.append(exc)
+
+        def run_second() -> None:
+            try:
+                entered.wait(timeout=5.0)
+                doc.write_text("# 并发更新\n- CONCURRENT_NEWER_EDIT\n", encoding="utf-8")
+                idx2.sync(force=True)
+                order.append("t2_done")
+            except BaseException as exc:  # pragma: no cover
+                t2_err.append(exc)
+
+        with mock.patch.object(local_index, "_read_regular_file_readonly", side_effect=slow_read):
+            t1 = threading.Thread(target=run_first)
+            t2 = threading.Thread(target=run_second)
+            t1.start()
+            t2.start()
+            self.assertTrue(entered.wait(timeout=5.0))
+            time.sleep(0.05)
+            release.set()
+            t1.join(timeout=10.0)
+            t2.join(timeout=10.0)
+
+        self.assertEqual(t1_err, [])
+        self.assertEqual(t2_err, [])
+        self.assertEqual(order, ["t1_done", "t2_done"])
+        # Because _workspace_sync_lock serializes snapshot -> commit, t2 runs after t1 and wins cleanly
+        self.assertEqual(len(idx1.search("CONCURRENT_NEWER_EDIT", auto_sync=False)["items"]), 1)
+        self.assertEqual(idx1.search("OLD_CONCURRENT_TOKEN", auto_sync=False)["items"], [])
 
     def test_incremental_sync_update_and_delete(self) -> None:
         idx = self._make_index(with_dbs=False)
