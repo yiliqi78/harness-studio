@@ -5,16 +5,26 @@
   const params = new URLSearchParams(window.location.search);
   const token = params.get('token') || '';
 
-  async function api(method, path, body) {
-    const res = await fetch(path, {
-      method,
-      headers: {
-        'X-Role-Token': token,
-        ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}),
-      },
-      body: body !== undefined ? JSON.stringify(body) : undefined,
-    });
-    return res.json().catch(() => ({ ok: false, error: `HTTP ${res.status}` }));
+  async function api(method, path, body, timeoutMs = 30000) {
+    const ms = Math.max(1000, Number(timeoutMs) || 30000);
+    const ac = typeof AbortController === 'function' ? new AbortController() : null;
+    const timer = ac ? setTimeout(() => ac.abort(), ms) : null;
+    try {
+      const res = await fetch(path, {
+        method,
+        headers: {
+          'X-Role-Token': token,
+          ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}),
+        },
+        body: body !== undefined ? JSON.stringify(body) : undefined,
+        ...(ac ? { signal: ac.signal } : {}),
+      });
+      return await res.json().catch(() => ({ ok: false, error: `HTTP ${res.status}` }));
+    } catch {
+      return { ok: false, error: '请求超时或本地服务未响应' };
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
   }
 
   async function rpc(action, payload = {}) {
@@ -35,6 +45,13 @@
         return api('GET', `/api/roles/${encodeURIComponent(payload.id || '')}/file?path=${encodeURIComponent(payload.path || '')}`);
       case 'role_file_write':
         return api('PUT', `/api/roles/${encodeURIComponent(payload.id || '')}/file`, payload);
+      case 'role_memory_health':
+        return api('GET', `/api/roles/${encodeURIComponent(payload.id || '')}/memory-health`);
+      case 'role_file_diff':
+        return api('POST', `/api/roles/${encodeURIComponent(payload.id || '')}/file/diff`, {
+          path: payload.path || '',
+          content: payload.content ?? '',
+        });
       case 'role_init_module':
         return api('POST', `/api/roles/${encodeURIComponent(payload.id || '')}/init-module`, payload);
       case 'role_wish_add':
@@ -56,11 +73,11 @@
       case 'role_team_preview':
         return api('GET', `/api/roles/${encodeURIComponent(payload.id || '')}/team-preview`);
       case 'role_team_publish':
-        return api('POST', `/api/roles/${encodeURIComponent(payload.id || '')}/publish-team`, payload);
+        return api('POST', `/api/roles/${encodeURIComponent(payload.id || '')}/publish-team`, payload, 45000);
       case 'repo_analyze':
-        return api('POST', '/api/repo/analyze', { url: payload.url || '' });
+        return api('POST', '/api/repo/analyze', { url: payload.url || '' }, 45000);
       case 'repo_create':
-        return api('POST', '/api/repo/create', payload);
+        return api('POST', '/api/repo/create', payload, 120000);
       case 'ideas_list':
         return api('GET', '/api/ideas');
       case 'idea_add':
@@ -72,18 +89,18 @@
       case 'insights_get': {
         const d = payload.days !== undefined ? payload.days : 30;
         const r = payload.refresh ? '1' : '0';
-        return api('GET', `/api/insights?days=${encodeURIComponent(String(d))}&refresh=${r}`);
+        return api('GET', `/api/insights?days=${encodeURIComponent(String(d))}&refresh=${r}`, undefined, 60000);
       }
       case 'discovery_scan': {
         const d = payload.days !== undefined ? payload.days : 60;
         const r = payload.refresh ? '1' : '0';
-        return api('GET', `/api/discovery/scan?days=${encodeURIComponent(String(d))}&refresh=${r}`);
+        return api('GET', `/api/discovery/scan?days=${encodeURIComponent(String(d))}&refresh=${r}`, undefined, 60000);
       }
       case 'discovery_synthesize':
         return api('POST', '/api/discovery/synthesize', {
           days: payload.days !== undefined ? payload.days : 60,
           refresh: Boolean(payload.refresh),
-        });
+        }, 110000);
       case 'role_event_record':
         return api('POST', '/api/events', {
           role_id: payload.role_id || '',
@@ -91,7 +108,7 @@
           meta: payload.meta || {},
         });
       case 'role_avatar_gen':
-        return api('POST', `/api/roles/${encodeURIComponent(payload.id || '')}/avatar`, { prompt: payload.prompt || '' });
+        return api('POST', `/api/roles/${encodeURIComponent(payload.id || '')}/avatar`, { prompt: payload.prompt || '' }, 150000);
       case 'avatar_generate_draft':
         return api('POST', '/api/avatars/generate', {
           name: payload.name || '',
@@ -99,7 +116,7 @@
           scenarios: payload.scenarios || '',
           values: payload.values || '',
           prompt: payload.prompt || '',
-        });
+        }, 150000);
       case 'avatars_sync':
         return api('POST', '/api/avatars/sync', { force: Boolean(payload.force) });
       case 'avatars_status':
@@ -118,7 +135,7 @@
         const p = String(payload.path || '/api/health');
         const q = payload.query ? '?' + new URLSearchParams(payload.query).toString() : '';
         const reqBody = (m === 'GET' || m === 'HEAD') ? undefined : payload.body;
-        return api(m, `${p}${q}`, reqBody);
+        return api(m, `${p}${q}`, reqBody, payload.timeoutMs);
       }
       case 'start_conversation':
         return { ok: false, error: '一键打开新对话请在 Antigravity 左侧栏「角色管理」中使用' };

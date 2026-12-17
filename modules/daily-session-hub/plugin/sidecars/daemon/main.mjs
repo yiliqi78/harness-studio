@@ -398,6 +398,14 @@ async function handleRpc(action, payload = {}) {
       return callCore('POST', '/api/insights/to-issue', null, payload);
     case 'inbox_todo_done':
       return callCore('POST', '/api/inbox-todos/done', null, payload);
+    case 'local_search':
+      return callCore('GET', '/api/search', {
+        q: String(payload.q || ''),
+        scope: String(payload.scope || 'all'),
+        limit: String(payload.limit ?? 20),
+      });
+    case 'local_search_reindex':
+      return callCore('POST', '/api/search/reindex', null, {});
     case 'sessions_handoff_create':
       return createMultiHandoffSession(payload);
     case 'notes_list': {

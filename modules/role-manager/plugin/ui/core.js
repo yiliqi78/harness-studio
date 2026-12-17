@@ -589,6 +589,9 @@
       fileMtimeNs: null,
       fileDirty: false,
       editMode: false,
+      memoryHealth: null,
+      showMemHealth: false,
+      diffModal: null,
       showWishInput: false,
       wishText: '',
       wishSeverity: 'normal',
@@ -758,13 +761,24 @@
     window.addEventListener(PALETTE_EVENT, onGlobalPaletteChange);
     window.addEventListener('storage', onStoragePaletteChange);
 
+    let diffReqSeq = 0;
+    function clearDiffModal() {
+      ++diffReqSeq;
+      state.diffModal = null;
+    }
+
     function confirmDiscardDirty(actionDesc = '继续此操作') {
-      if (!state.fileDirty) return true;
+      if (state.diffModal?.saving) return false;
+      if (!state.fileDirty) {
+        clearDiffModal();
+        return true;
+      }
       const ok = window.confirm(
         `当前文档「${fileChineseLabel(state.activeFile) || '未命名文档'}」有未保存的修改，${actionDesc}将丢失未保存内容。\n\n确定放弃修改并继续吗？`
       );
       if (ok) {
         state.fileDirty = false;
+        clearDiffModal();
       }
       return ok;
     }
@@ -1088,6 +1102,7 @@
       if (!opts.skipDirtyCheck && !confirmDiscardDirty('切换角色')) return;
       const seq = ++detailReqSeq;
       ++fileReqSeq;
+      clearDiffModal();
       state.selectedId = roleId;
       state.fileDirty = false;
       state.editMode = false;
@@ -1111,13 +1126,35 @@
       state.activeFile = res.default_file || '';
       state.fileContent = res.default_preview ?? res.default_content ?? '';
       state.fileMtimeNs = res.default_revision ?? res.default_mtime_ns ?? null;
+      state.memoryHealth = null;
+      state.showMemHealth = false;
+      clearDiffModal();
       render();
+      loadMemoryHealth(roleId);
+    }
+
+    let memHealthReqSeq = 0;
+    async function loadMemoryHealth(roleId) {
+      if (!roleId) return;
+      const seq = ++memHealthReqSeq;
+      const res = await rpc('role_memory_health', { id: roleId }).catch(() => null);
+      if (seq !== memHealthReqSeq || state.selectedId !== roleId) return;
+      state.memoryHealth = res && res.ok ? res : null;
+      if (state.view === 'detail' && String(state.activeFile || '').toUpperCase().endsWith('MEMORY.MD')) {
+        const editorEl = root.querySelector('[data-editor]');
+        const activeRoot = typeof root.getRootNode === 'function' ? root.getRootNode() : document;
+        const activeEl = (activeRoot && activeRoot.activeElement) || document.activeElement;
+        if (!(state.editMode && editorEl && activeEl === editorEl)) {
+          render();
+        }
+      }
     }
 
     async function openFile(relPath, enterEdit = false, opts = {}) {
       if (!state.selectedId) return;
       if (!opts.skipDirtyCheck && !confirmDiscardDirty('切换文档')) return;
       const seq = ++fileReqSeq;
+      clearDiffModal();
       const targetRoleId = state.selectedId;
       const res = await rpc('role_file_read', { id: targetRoleId, path: relPath });
       if (seq !== fileReqSeq || state.selectedId !== targetRoleId) return;
@@ -1130,12 +1167,17 @@
       state.fileMtimeNs = res.revision ?? res.mtime_ns ?? null;
       state.fileDirty = false;
       state.editMode = Boolean(enterEdit);
+      clearDiffModal();
       render();
+      if (String(relPath || '').toUpperCase().endsWith('MEMORY.MD')) {
+        loadMemoryHealth(targetRoleId);
+      }
     }
 
     async function initAndOpenModule(moduleKey) {
       if (!state.selectedId) return;
       if (!confirmDiscardDirty('新建并切换到该模块')) return;
+      clearDiffModal();
       const res = await rpc('role_init_module', { id: state.selectedId, module: moduleKey });
       if (!res?.ok) {
         toast(res?.error || '新建模块文档失败');
@@ -1149,7 +1191,11 @@
       state.fileMtimeNs = res.revision ?? res.mtime_ns ?? null;
       state.fileDirty = false;
       state.editMode = true;
+      clearDiffModal();
       render();
+      if (String(res.path || '').toUpperCase().endsWith('MEMORY.MD')) {
+        loadMemoryHealth(state.selectedId);
+      }
     }
 
     function canEditFile() {
@@ -1161,26 +1207,85 @@
           (role.kind !== 'plugin' && state.activeFile !== 'PERSONA.md'));
     }
 
-    async function saveCurrentFile(force = false) {
-      if (!canEditFile()) return;
+    async function previewDiffBeforeSave() {
+      if (!canEditFile() || state.diffModal?.saving) return;
+      const seq = ++diffReqSeq;
       const editingRole = state.selectedId;
       const editingPath = state.activeFile;
       const content = state.fileContent;
-      const res = await rpc('role_file_write', {
-        id: state.selectedId,
-        path: state.activeFile,
-        content: state.fileContent,
-        expected_mtime_ns: force ? null : state.fileMtimeNs,
-        force: Boolean(force),
-      });
-      if (state.selectedId !== editingRole || state.activeFile !== editingPath) return;
+      const res = await rpc('role_file_diff', {
+        id: editingRole,
+        path: editingPath,
+        content,
+      }).catch(() => ({ ok: false, error: '无法生成变更预览' }));
+      if (
+        seq !== diffReqSeq
+        || state.view !== 'detail'
+        || (!standalone && !state.open)
+        || state.selectedId !== editingRole
+        || state.activeFile !== editingPath
+        || state.fileContent !== content
+      ) return;
+      if (!res?.ok) {
+        toast(res?.error || '生成 Diff 预览失败');
+        return;
+      }
+      const externalChanged = state.fileMtimeNs != null && res.revision != null && String(res.revision) !== String(state.fileMtimeNs);
+      if (!res.changed && !externalChanged) {
+        state.fileDirty = false;
+        syncDirtyBadge();
+        toast('内容未发生变化，无需保存');
+        return;
+      }
+      state.diffModal = {
+        roleId: editingRole,
+        path: editingPath,
+        content,
+        label: fileChineseLabel(editingPath),
+        diff: res,
+        externalChanged,
+        saving: false,
+      };
+      render();
+    }
+
+    async function saveCurrentFile(force = false, opts = {}) {
+      if (!canEditFile()) {
+        if (state.diffModal) { state.diffModal.saving = false; render(); }
+        return;
+      }
+      const editingRole = state.selectedId;
+      const editingPath = state.activeFile;
+      const content = opts.content !== undefined ? opts.content : state.fileContent;
+      const expectedMtime = force ? null : (opts.expectedMtimeNs !== undefined ? opts.expectedMtimeNs : state.fileMtimeNs);
+      let res;
+      try {
+        res = await rpc('role_file_write', {
+          id: editingRole,
+          path: editingPath,
+          content,
+          expected_mtime_ns: expectedMtime,
+          force: Boolean(force),
+        });
+      } catch {
+        res = { ok: false, error: '保存请求失败，请检查本地服务状态' };
+      }
+      if (state.selectedId !== editingRole || state.activeFile !== editingPath) {
+        if (state.diffModal && state.diffModal.roleId === editingRole && state.diffModal.path === editingPath) {
+          clearDiffModal();
+          render();
+        }
+        return;
+      }
       if (!res?.ok) {
         if (res?.conflict) {
+          state.diffModal = null;
+          render();
           const overwrite = window.confirm(
             `「${fileChineseLabel(state.activeFile)}」已被外部修改（可能由后台 Agent 或其他编辑器写入）。\n\n点「确定」强制覆盖保存当前内容；\n点「取消」可选择重新加载外部最新版本。`
           );
           if (overwrite) {
-            await saveCurrentFile(true);
+            await saveCurrentFile(true, { content });
           } else {
             const reloadLatest = window.confirm(
               '是否立即重新加载外部最新版本？（点「取消」将留在当前编辑区，保留你未保存的改动）'
@@ -1192,13 +1297,22 @@
           }
           return;
         }
+        if (state.diffModal) {
+          state.diffModal.saving = false;
+          render();
+        }
         toast(res?.error || '保存失败');
         return;
       }
+      state.diffModal = null;
       state.fileMtimeNs = res.revision ?? res.mtime_ns ?? state.fileMtimeNs;
       state.fileDirty = content !== state.fileContent;
       syncDirtyBadge();
       if (!state.fileDirty) syncMemoryBar(res.size);
+      render();
+      if (editingPath.toUpperCase().endsWith('MEMORY.MD')) {
+        loadMemoryHealth(editingRole);
+      }
       toast(res.warning ? `已保存（注意：${res.warning}）` : `已保存 ${fileChineseLabel(state.activeFile)}`);
     }
 
@@ -3272,6 +3386,19 @@
                     <span data-mem-text="1">${r.memory_kb} / 15 KB</span>
                     <span class="h-bar rm-bar-track"><i data-mem-fill="1" style="--v:${Math.min(100, r.memory_pct)}%;--c:${r.memory_pct > 100 ? 'var(--danger)' : 'var(--success)'}"></i></span>
                   </span>
+                  ${(() => {
+                    const mh = state.memoryHealth;
+                    if (!mh || !mh.ok || !mh.exists) return '';
+                    const dupCnt = mh.duplicates_total || 0;
+                    const staleCnt = (mh.stale || []).length;
+                    const cls = dupCnt > 0 || mh.over_limit ? 'h-badge--warning' : (staleCnt > 0 ? '' : 'h-badge--success');
+                    const parts = [];
+                    if (mh.over_limit) parts.push('超 15 KB');
+                    if (dupCnt > 0) parts.push(`${dupCnt} 组疑似重复`);
+                    if (staleCnt > 0) parts.push(`${staleCnt} 条超 45 天`);
+                    const txt = parts.length ? parts.join(' · ') : '记忆健康';
+                    return `<button type="button" class="h-badge ${cls}" data-action="toggle_mem_health" aria-expanded="${state.showMemHealth ? 'true' : 'false'}" data-tip="0 Token 本地查重与久未更新检查">${esc(txt)}</button>`;
+                  })()}
                 ` : ''}
                 <span class="rm-pill warn" data-dirty-pill="1" ${state.fileDirty ? '' : 'hidden'}>未保存</span>
               </div>
@@ -3293,6 +3420,32 @@
                 ) : ''}
               </div>
             </div>
+            ${(() => {
+              const mh = state.memoryHealth;
+              if (!state.showMemHealth || !state.activeFile.toUpperCase().endsWith('MEMORY.MD') || !mh || !mh.ok || !mh.exists) return '';
+              const dups = mh.duplicates || [];
+              const stales = mh.stale || [];
+              return `
+                <div class="rm-mh-panel">
+                  <div class="rm-mh-head">
+                    <span>0 Token 本地记忆健康诊断（共 ${mh.total_entries ?? 0} 条 · 仅提示不自动删改）</span>
+                    <button type="button" class="h-btn h-btn--ghost h-btn--sm" data-action="toggle_mem_health">收起</button>
+                  </div>
+                  ${dups.length ? dups.slice(0, 8).map((d) => `
+                    <div class="h-block rm-mh-item">
+                      <span class="h-badge h-badge--warning">疑似重复 · ${Number(d.similarity || 0).toFixed(2)}</span>
+                      <span class="rm-mh-txt">L${d.line_a} ↔ L${d.line_b}：「${esc(String(d.text_a || '').slice(0, 36))}」</span>
+                    </div>
+                  `).join('') : '<div class="h-block rm-mh-item"><span class="h-dot h-dot--on"></span><span class="h-badge h-badge--success">无重复条目</span><span class="rm-mh-txt">未发现 Jaccard ≥ 0.72 的高度相似记忆</span></div>'}
+                  ${stales.slice(0, 8).map((s) => `
+                    <div class="h-block rm-mh-item">
+                      <span class="h-badge">超 ${s.days_old} 天</span>
+                      <span class="rm-mh-txt">L${s.line_no} · ${esc(s.date)} · ${esc(String(s.text || '').slice(0, 48))}</span>
+                    </div>
+                  `).join('')}
+                </div>
+              `;
+            })()}
             ${state.editMode && editable ? `
               <textarea class="rm-editor" data-editor="1" aria-label="${esc(activeChinese)}" placeholder="${state.activeFile === '@override' ? '写下希望这个插件遵守的个人规则。保存后只在本机使用。' : ''}" spellcheck="false">${esc(state.fileContent)}</textarea>
             ` : `
@@ -3474,6 +3627,41 @@
                       : renderDetail()}
           </div>
         </div>
+
+        ${state.view === 'detail' && state.diffModal ? (() => {
+          const dm = state.diffModal;
+          const d = dm.diff || {};
+          const rows = Array.isArray(d.lines) ? d.lines : [];
+          return `
+            <div class="h-scrim rm-diff-scrim" data-action="close_diff_modal_backdrop" role="dialog" aria-modal="true" aria-label="保存前变更预览">
+              <div class="h-dialog h-glass h-glass--pop rm-diff-dialog">
+                <div class="h-dialog__head">
+                  <div class="rm-diff-head-copy">
+                    <h3 class="h-dialog__title">保存前变更预览 · ${esc(dm.label)}</h3>
+                    <div class="h-dialog__desc">${esc(dm.path)} · 仅预演未落盘</div>
+                  </div>
+                  ${dm.externalChanged ? '<span class="h-badge h-badge--warning">外部已修改</span>' : ''}
+                  <span class="h-badge h-badge--info">+${d.added ?? 0} / -${d.removed ?? 0} 行</span>
+                  <button type="button" class="h-ibtn h-ibtn--sm" data-action="close_diff_modal" aria-label="关闭" ${dm.saving ? 'disabled' : ''}><i class="h-i" data-i="x" data-s="16"></i></button>
+                </div>
+                <div class="rm-diff-box">
+                  ${rows.length ? rows.map((ln) => {
+                    const t = (ln.type === 'add' || ln.type === 'del' || ln.type === 'hunk' || ln.type === 'ctx') ? ln.type : 'ctx';
+                    const sign = t === 'add' ? '+' : (t === 'del' ? '-' : (t === 'hunk' ? '' : ' '));
+                    return `<div class="rm-diff-line rm-diff-${t}">${sign ? `<span class="rm-diff-sign">${sign}</span>` : ''}<span>${esc(ln.text || ' ')}</span></div>`;
+                  }).join('') : '<div class="rm-diff-line rm-diff-ctx"><span>当前草稿与磁盘最新版内容一致（文件版本已由外部更新）。</span></div>'}
+                </div>
+                <p class="h-help">${dm.externalChanged
+                  ? '检测到该文件在你编辑期间已被外部修改，点击确认写入将进入冲突处理（可选择强制覆盖或重新加载外部最新版）。'
+                  : '确认后将携带 <code class="h-code">expected_mtime_ns</code> 写入磁盘；若期间被外部修改将自动拦截冲突。'}</p>
+                <div class="h-dialog__foot">
+                  <button type="button" class="h-btn h-btn--soft" data-action="close_diff_modal" ${dm.saving ? 'disabled' : ''}>取消</button>
+                  <button type="button" class="h-btn h-btn--ink" data-action="confirm_diff_save" ${dm.saving ? 'disabled' : ''}>${dm.saving ? '写入中…' : '确认写入磁盘'}</button>
+                </div>
+              </div>
+            </div>
+          `;
+        })() : ''}
 
         <div class="rm-tip" hidden></div>
         <div class="rm-ctx-menu" data-ctx-menu="1" hidden></div>
@@ -4124,6 +4312,7 @@
         api.close(true);
         if (nav.dataset.active !== 'true') nav.click();
       } else if (action === 'toggle_edit' && canEditFile()) {
+        clearDiffModal();
         state.editMode = !state.editMode;
         render();
       } else if (action === 'send_doc_to_session' && state.detail?.role && state.activeFile) {
@@ -4140,8 +4329,29 @@
         await launchRoleWithFullContext(state.detail.role.id, { toCurrentSession: Boolean(e.altKey) });
       } else if (action === 'send_role_to_session' && state.detail?.role) {
         await launchRoleWithFullContext(state.detail.role.id, { toCurrentSession: true });
+      } else if (action === 'toggle_mem_health') {
+        state.showMemHealth = !state.showMemHealth;
+        render();
+      } else if (action === 'close_diff_modal') {
+        if (state.diffModal && !state.diffModal.saving) {
+          clearDiffModal();
+          render();
+        }
+      } else if (action === 'close_diff_modal_backdrop') {
+        if (e.target === target && state.diffModal && !state.diffModal.saving) {
+          clearDiffModal();
+          render();
+        }
+      } else if (action === 'confirm_diff_save' && state.view === 'detail' && state.diffModal && !state.diffModal.saving && state.selectedId === state.diffModal.roleId && state.activeFile === state.diffModal.path) {
+        const dm = state.diffModal;
+        dm.saving = true;
+        render();
+        await saveCurrentFile(false, {
+          content: dm.content,
+          expectedMtimeNs: state.fileMtimeNs ?? dm.diff?.revision ?? dm.diff?.mtime_ns,
+        });
       } else if (action === 'save_file') {
-        await saveCurrentFile();
+        await previewDiffBeforeSave();
       } else if (action === 'toggle_team_publish' && state.detail?.role) {
         if (state.showTeamPublish) {
           state.showTeamPublish = false;
@@ -4534,9 +4744,9 @@
     });
 
     shell.addEventListener('keydown', (e) => {
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 's' && state.view === 'detail' && state.fileDirty) {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 's' && state.view === 'detail' && (state.fileDirty || state.diffModal)) {
         e.preventDefault();
-        saveCurrentFile();
+        if (!state.diffModal) previewDiffBeforeSave();
         return;
       }
       if (e.target && e.target.hasAttribute && e.target.hasAttribute('data-ch-input')) {
@@ -4786,7 +4996,9 @@
         if (!state.fileDirty) {
           state.view = 'channel';
           state.editMode = false;
+          clearDiffModal();
         }
+        if (state.view !== 'detail') clearDiffModal();
         state.openMenu = '';
         shell.hidden = false;
         positionNearAnchor();
@@ -4798,7 +5010,9 @@
       },
       close: (force = false) => {
         if (standalone) return;
+        if (!force && state.diffModal?.saving) return;
         if (!force && !confirmDiscardDirty('关闭角色管理面板')) return;
+        clearDiffModal();
         state.open = false;
         state.openMenu = '';
         shell.hidden = true;
@@ -4807,6 +5021,17 @@
         if (typeof onOpenChange === 'function') onOpenChange(false);
       },
       handleEscape: () => {
+        // Layer 0: Diff confirmation modal (consume Esc even while saving)
+        if (state.view === 'detail' && state.diffModal) {
+          if (!state.diffModal.saving) {
+            clearDiffModal();
+            render();
+          }
+          return true;
+        }
+        if (state.diffModal && !state.diffModal.saving) {
+          clearDiffModal();
+        }
         // Layer 1: Popover / context menu / @mention popup
         if (state.channelCtxMenu) {
           closeChannelCtxMenu();

@@ -21,6 +21,10 @@ from typing import Any
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO_ROOT.parents[1] / "shared"))
+_SHARED_RUNTIME_DIR = REPO_ROOT.parents[1] / "shared" / "runtime"
+if str(_SHARED_RUNTIME_DIR) not in sys.path:
+    sys.path.insert(0, str(_SHARED_RUNTIME_DIR))
+import local_index
 from workflow_discovery import declared_triggers, scan_plugin_personas, studio_config
 
 PARTNER_FILES = ("AGENTS.md", "SOUL.md", "USER.md", "MEMORY.md")
@@ -994,6 +998,175 @@ def read_role_file(role_id: str, rel_path: str) -> dict[str, Any]:
     }
 
 
+def _has_symlink_component(base_dir: Path, rel_path: str) -> bool:
+    rel = str(rel_path or "").strip().lstrip("/")
+    if not rel or "\0" in rel:
+        return False
+    parts = Path(rel).parts
+    if ".." in parts:
+        return False
+    cur = base_dir
+    for part in parts:
+        cur = cur / part
+        try:
+            if cur.is_symlink():
+                return True
+        except OSError:
+            return True
+    return False
+
+
+def _role_rel_has_symlink(role: dict[str, Any], real_dir: Path, rel_path: str) -> bool:
+    """Detect any symlink component along a role-relative path BEFORE `.resolve()`."""
+    rel = str(rel_path or "").strip()
+    if not rel or "\0" in rel:
+        return False
+    if role.get("org_tier") == "plugin" and rel in (OVERRIDE, role.get("override_file")):
+        ov = role.get("override_file")
+        if not ov:
+            return False
+        p = Path(ov)
+        try:
+            return p.is_symlink() or p.parent.is_symlink() or p.parent.parent.is_symlink()
+        except OSError:
+            return True
+    if role.get("org_tier") == "plugin" and rel == "@local/PERSONA.md":
+        return _has_symlink_component(real_dir, "PERSONA.md")
+    if rel.startswith("@project/"):
+        pr_str = str(role.get("project_root") or "").strip()
+        if not pr_str:
+            return False
+        return _has_symlink_component(Path(pr_str), rel[len("@project/"):])
+    return _has_symlink_component(real_dir, rel)
+
+
+def _validate_role_file_writable(
+    role_id: str,
+    rel_path: str,
+) -> tuple[dict[str, Any] | None, Path | None, bool, dict[str, Any] | None]:
+    """Single source of truth for role file write/diff authorization & path validation.
+
+    Returns (role, target_path, is_override, error_dict).
+    """
+    rel = str(rel_path or "").strip()
+    role, real_dir = _find_role_entry(role_id)
+    if not role or not real_dir:
+        return None, None, False, {"ok": False, "not_found": True, "error": f"未找到角色：{role_id}"}
+    if role.get("archived"):
+        return None, None, False, {"ok": False, "readonly": True, "error": "已归档角色只读，不能直接编辑"}
+    if role["org_tier"] == "partner":
+        return None, None, False, {"ok": False, "readonly": True, "error": "搭档的工作区文件只读"}
+    if _role_rel_has_symlink(role, real_dir, rel):
+        return None, None, False, {"ok": False, "readonly": True, "error": "符号链接文件受安全限制，禁止编辑"}
+    if role["org_tier"] == "plugin" and rel in (OVERRIDE, role.get("override_file")) and role.get("override_file"):
+        ov_path = Path(str(role["override_file"]))
+        try:
+            if ov_path.exists() and ov_path.stat().st_nlink > 1:
+                return None, None, False, {"ok": False, "readonly": True, "error": "文件有多个硬链接，不能直接改写"}
+        except OSError as exc:
+            return None, None, False, {"ok": False, "error": f"无法检查文件状态：{exc}"}
+    target = _resolve_role_file(role, real_dir, rel)
+    if not target:
+        return None, None, False, {"ok": False, "error": f"非法文件路径：{rel_path}"}
+    is_override = str(target) == role.get("override_file") and rel in (OVERRIDE, str(target))
+    factory = target.name.casefold() == "persona.md" and (
+        (role["org_tier"] == "plugin" and not is_override) or target.parent.parent.name.casefold() == "modules"
+    )
+    if factory or (role.get("readonly_root") and not is_override):
+        return None, None, False, {"ok": False, "readonly": True, "error": "出厂设定只读，请编辑本机个人定制"}
+    try:
+        if target.exists() and target.stat().st_nlink > 1:
+            return None, None, False, {"ok": False, "readonly": True, "error": "文件有多个硬链接，不能直接改写"}
+        if not is_override and target.name.upper() in {f.upper() for f in PARTNER_FILES}:
+            workspace = _expand(studio_config()["workspaceDir"])
+            if workspace and target.parent == workspace.resolve():
+                return None, None, False, {"ok": False, "readonly": True, "error": "搭档的工作区文件只读"}
+    except OSError as exc:
+        return None, None, False, {"ok": False, "error": f"无法检查文件状态：{exc}"}
+    return role, target, is_override, None
+
+
+def get_role_memory_health(role_id: str) -> dict[str, Any]:
+    """Return 0-Token memory health report (15 KB cap, duplicates, stale dates) for a role."""
+    role, real_dir = _find_role_entry(role_id)
+    if not role or not real_dir:
+        return {"ok": False, "not_found": True, "error": f"未找到角色：{role_id}"}
+    readonly = bool(role.get("archived") or role.get("org_tier") == "partner" or role.get("readonly_root"))
+    candidates: list[str] = []
+    mem_hint = str(role.get("memory_path") or "").strip()
+    if mem_hint:
+        candidates.append(mem_hint)
+    default_candidates = (
+        ("MEMORY.md", "memory.md")
+        if role.get("org_tier") == "partner"
+        else ("MEMORY.md", "memory.md", "space/memory/MEMORY.md")
+    )
+    for rel in default_candidates:
+        if rel not in candidates:
+            candidates.append(rel)
+    for rel in candidates:
+        if _role_rel_has_symlink(role, real_dir, rel):
+            raw_candidate = (
+                Path(str(role.get("project_root") or "")) / rel[len("@project/"):]
+                if rel.startswith("@project/") and role.get("project_root")
+                else real_dir / rel.lstrip("/")
+            )
+            blocked = (rel == mem_hint) or raw_candidate.is_symlink()
+            if not blocked:
+                try:
+                    raw_candidate.stat()
+                    blocked = True
+                except FileNotFoundError:
+                    blocked = False
+                except OSError:
+                    blocked = True
+            if blocked:
+                return {"ok": False, "readonly": True, "error": "符号链接记忆文件受安全限制"}
+            continue
+        target = _resolve_role_file(role, real_dir, rel)
+        if target and target.is_file():
+            report = local_index.analyze_memory_file(target, limit_bytes=MEMORY_LIMIT_BYTES)
+            if not report.get("ok"):
+                return report
+            report["role_id"] = role_id
+            report["path"] = rel
+            report["exists"] = True
+            report["readonly"] = readonly
+            return report
+    return {
+        "ok": True,
+        "role_id": role_id,
+        "path": None,
+        "exists": False,
+        "readonly": readonly,
+        "size_bytes": 0,
+        "memory_kb": 0.0,
+        "limit_kb": round(MEMORY_LIMIT_BYTES / 1024.0, 2),
+        "usage_pct": 0.0,
+        "near_limit": False,
+        "over_limit": False,
+        "total_entries": 0,
+        "duplicates": [],
+        "duplicates_total": 0,
+        "duplicates_truncated": False,
+        "stale": [],
+        "healthy": True,
+    }
+
+
+def preview_role_file_diff(role_id: str, rel_path: str, content: Any) -> dict[str, Any]:
+    """Side-effect-free unified diff preview for a writable role file (returns current mtime_ns)."""
+    _, target, _, err = _validate_role_file_writable(role_id, rel_path)
+    if err is not None:
+        return err
+    assert target is not None
+    res = local_index.preview_file_diff(target, content, rel_path=rel_path, normalize_eol=True)
+    if res.get("ok"):
+        res["role_id"] = role_id
+        res["revision"] = str(res["mtime_ns"])
+    return res
+
+
 def write_role_file(
     role_id: str,
     rel_path: str,
@@ -1001,29 +1174,11 @@ def write_role_file(
     expected_mtime_ns: int | str | None = None,
     force: bool = False,
 ) -> dict[str, Any]:
-    role, real_dir = _find_role_entry(role_id)
-    if not role or not real_dir:
-        return {"ok": False, "error": f"未找到角色：{role_id}"}
-    if role.get("archived"):
-        return {"ok": False, "error": "已归档角色只读，不能直接编辑"}
-    target = _resolve_role_file(role, real_dir, rel_path)
-    if not target:
-        return {"ok": False, "error": f"非法文件路径：{rel_path}"}
-    is_override = str(target) == role.get("override_file") and rel_path in (OVERRIDE, str(target))
-    if role["org_tier"] == "partner":
-        return {"ok": False, "readonly": True, "error": "搭档的工作区文件只读"}
-    factory = target.name.casefold() == "persona.md" and (
-        (role["org_tier"] == "plugin" and not is_override) or target.parent.parent.name.casefold() == "modules"
-    )
-    if factory or (role.get("readonly_root") and not is_override):
-        return {"ok": False, "readonly": True, "error": "出厂设定只读，请编辑本机个人定制"}
+    _, target, is_override, err = _validate_role_file_writable(role_id, rel_path)
+    if err is not None:
+        return err
+    assert target is not None
     try:
-        if target.exists() and target.stat().st_nlink > 1:
-            return {"ok": False, "readonly": True, "error": "文件有多个硬链接，不能直接改写"}
-        if not is_override and target.name.upper() in {f.upper() for f in PARTNER_FILES}:
-            workspace = _expand(studio_config()["workspaceDir"])
-            if workspace and target.parent == workspace.resolve():
-                return {"ok": False, "readonly": True, "error": "搭档的工作区文件只读"}
         if not force and expected_mtime_ns is not None:
             cur_mtime_ns = target.stat().st_mtime_ns if target.exists() else 0
             exp_val = int(expected_mtime_ns)
@@ -1035,21 +1190,23 @@ def write_role_file(
                 }
         target.parent.mkdir(parents=True, exist_ok=True)
         if is_override:
-            tmp = tempfile.NamedTemporaryFile(dir=target.parent, delete=False, mode="w", encoding="utf-8")
+            tmp = tempfile.NamedTemporaryFile(
+                dir=target.parent, delete=False, mode="w", encoding="utf-8", newline="\n"
+            )
             staged = Path(tmp.name)
             try:
                 with tmp:
-                    tmp.write(content)
+                    tmp.write(str(content))
                 staged.replace(target)
             finally:
                 staged.unlink(missing_ok=True)
         else:
-            target.write_text(str(content), encoding="utf-8")
+            target.write_text(str(content), encoding="utf-8", newline="\n")
     except (OSError, ValueError, TypeError) as exc:
         return {"ok": False, "error": f"保存失败（{type(exc).__name__}），请检查路径和文件版本"}
     st = target.stat()
     warning = ""
-    if rel_path.upper().endswith("MEMORY.MD") and st.st_size > MEMORY_LIMIT_BYTES:
+    if str(rel_path or "").strip().upper().endswith("MEMORY.MD") and st.st_size > MEMORY_LIMIT_BYTES:
         warning = f"MEMORY.md 当前 {round(st.st_size / 1024, 1)} KB，已超过 15 KB 建议上限"
     return {
         "ok": True,

@@ -267,6 +267,14 @@
       skillsFilter: 'all', // all | called | duplicated | shared | heavy | optimize
       skillsSort: 'calls', // calls | size | name
       skillQuery: '',
+      // 本地全文秒搜状态（0 Token SQLite FTS5）
+      localSearchQuery: '',
+      localSearchScope: 'all', // all | docs | memory | sessions
+      localSearchLoading: false,
+      localSearchData: null,
+      localSearchSeq: 0,
+      localSearchTimer: null,
+      localSearchComposing: false,
       // 渐进披露折叠状态
       showPassedHealth: false,
       showSkippedHealth: true,
@@ -353,7 +361,9 @@
       clearTimeout(toastTimer);
       toastTimer = setTimeout(() => {
         state.toast = '';
-        render();
+        const tw = root.querySelector('.hc-toast-wrap');
+        if (tw) tw.remove();
+        else render();
       }, 2800);
     }
 
@@ -1052,9 +1062,34 @@
       `;
 
       if (state.filesSub === 'docs') {
+        const scopeMap = { all: '全部', docs: '文档', memory: '记忆', sessions: '对话' };
+        const searchCard = `
+          <article class="h-card h-card--stack">
+            <div class="h-card__head">
+              <i class="h-i" data-i="search" data-s="16"></i>
+              <h3 class="h-card__title">本地全文秒搜</h3>
+              <span class="hc-dim" id="hc-local-search-meta">${esc(buildLocalSearchMeta())}</span>
+              <span class="h-gap"></span>
+              <button type="button" class="h-btn h-btn--soft h-btn--sm" data-act="local-search-reindex" data-tip="按 mtime_ns 增量刷新工作区与会话索引"><i class="h-i" data-i="sync" data-s="14"></i>增量刷新</button>
+            </div>
+            <div class="h-toolbar">
+              <label class="h-search">
+                <i class="h-i" data-i="search" data-s="16"></i>
+                <input class="h-input" id="hc-local-search" type="search" placeholder="秒搜工作区文档、角色记忆与历史会话摘要（0 Token）…" value="${esc(state.localSearchQuery)}" />
+              </label>
+              <div class="h-chips" role="group" aria-label="本地检索范围">
+                ${['all', 'docs', 'memory', 'sessions'].map((sc) => `
+                  <button type="button" class="h-chip ${state.localSearchScope === sc ? 'is-on' : ''}" data-local-scope="${sc}">${scopeMap[sc]}</button>
+                `).join('')}
+              </div>
+            </div>
+            <div id="hc-local-search-results">${buildLocalSearchResultsHtml()}</div>
+          </article>
+        `;
         return `
           ${subhead}
           ${toolbar}
+          ${searchCard}
           ${(modules.layers || []).map((layer) => `
             <article class="h-card h-card--stack">
               <div class="h-card__head">
@@ -1839,6 +1874,15 @@
     }
 
     function render(opts = {}) {
+      const activeRoot = typeof root.getRootNode === 'function' ? root.getRootNode() : document;
+      const activeEl = (activeRoot && activeRoot.activeElement) || document.activeElement;
+      const restoreSearchFocus = Boolean(activeEl && activeEl.id === 'hc-local-search');
+      const searchSelStart = restoreSearchFocus ? activeEl.selectionStart : null;
+      const searchSelEnd = restoreSearchFocus ? activeEl.selectionEnd : null;
+      if (restoreSearchFocus && typeof activeEl.value === 'string' && activeEl.value !== state.localSearchQuery) {
+        state.localSearchQuery = activeEl.value;
+      }
+      state.localSearchComposing = false;
       const prevScrollEl = root.querySelector('.h-panel__body');
       const prevScrollTop = prevScrollEl ? prevScrollEl.scrollTop : 0;
       root.setAttribute('data-palette', state.palette);
@@ -1924,9 +1968,149 @@
       if (nextScrollEl) {
         nextScrollEl.scrollTop = opts.resetScroll ? 0 : prevScrollTop;
       }
+      if (restoreSearchFocus) {
+        const nextSearch = root.querySelector('#hc-local-search');
+        if (nextSearch) {
+          nextSearch.focus({ preventScroll: true });
+          if (typeof searchSelStart === 'number' && typeof searchSelEnd === 'number') {
+            try { nextSearch.setSelectionRange(searchSelStart, searchSelEnd); } catch {}
+          }
+        }
+      }
     }
 
+    function localSearchScopeLabel(sc) {
+      return sc === 'memory' ? '记忆' : sc === 'sessions' ? '对话' : '文档';
+    }
+
+    function renderLocalSearchSnippet(snippet, highlights) {
+      const text = String(snippet || '');
+      const spans = Array.isArray(highlights) ? highlights : [];
+      if (!spans.length) return esc(text);
+      const chars = Array.from(text);
+      let out = '';
+      let pos = 0;
+      for (const pair of spans) {
+        if (!Array.isArray(pair) || pair.length < 2) continue;
+        const s = Math.max(pos, Math.min(chars.length, Number(pair[0]) || 0));
+        const e = Math.max(s, Math.min(chars.length, Number(pair[1]) || 0));
+        if (e <= s) continue;
+        out += esc(chars.slice(pos, s).join('')) + `<mark class="hc-search-mark">${esc(chars.slice(s, e).join(''))}</mark>`;
+        pos = e;
+      }
+      out += esc(chars.slice(pos).join(''));
+      return out;
+    }
+
+    function buildLocalSearchMeta() {
+      const ldata = state.localSearchData;
+      const litems = (ldata && ldata.ok && Array.isArray(ldata.items)) ? ldata.items : [];
+      if (ldata && ldata.ok) return `命中 ${litems.length} 条 · ${ldata.elapsed_ms ?? 0} ms · 0 Token`;
+      if (ldata && ldata.ok === false) return ldata.error || '检索失败';
+      return state.localSearchLoading ? '检索中…' : '支持中英文子串秒搜 · 0 Token';
+    }
+
+    function buildLocalSearchResultsHtml() {
+      const lq = state.localSearchQuery.trim();
+      if (!lq) return '';
+      const ldata = state.localSearchData;
+      const litems = (ldata && ldata.ok && Array.isArray(ldata.items)) ? ldata.items : [];
+      if ((state.localSearchLoading || !ldata) && !litems.length) {
+        return '<div class="hc-dim">正在检索本地索引…</div>';
+      }
+      if (ldata && ldata.ok === false) {
+        return `<div class="h-empty"><p class="h-empty__line">${esc(ldata.error || '本地索引检索失败')}</p></div>`;
+      }
+      if (litems.length === 0) {
+        return '<div class="h-empty"><p class="h-empty__line">未命中本地条目</p><span class="hc-dim">可尝试缩短关键词、切换范围，或点右上角「增量刷新」。</span></div>';
+      }
+      return `<div class="h-group">${litems.map((it) => {
+        const canPreview = Boolean(it.abs_path);
+        const attrs = canPreview
+          ? `data-act="preview-file" data-path="${esc(it.abs_path)}"`
+          : `data-act="local-search-session" data-title="${esc(it.title)}" data-snippet="${esc(it.snippet)}"`;
+        return `
+          <button type="button" class="h-row h-row--lg h-row--link" ${attrs}>
+            <div class="h-row__main">
+              <div class="h-row__title">${esc(it.title)}</div>
+              <div class="h-row__sub">${renderLocalSearchSnippet(it.snippet, it.highlights)}</div>
+              <div class="h-row__meta">
+                <span class="h-badge">${localSearchScopeLabel(it.scope)}</span>
+                <span>${esc(it.rel_path)}${it.line_no ? ` · L${it.line_no}` : ''}</span>
+              </div>
+            </div>
+          </button>
+        `;
+      }).join('')}</div>`;
+    }
+
+    function patchLocalSearchDom() {
+      const metaEl = root.querySelector('#hc-local-search-meta');
+      const resEl = root.querySelector('#hc-local-search-results');
+      if (!metaEl || !resEl) return;
+      metaEl.textContent = buildLocalSearchMeta();
+      window.HarnessUI.renderInto(resEl, buildLocalSearchResultsHtml());
+    }
+
+    async function runLocalSearchNow() {
+      if (state.localSearchTimer) {
+        clearTimeout(state.localSearchTimer);
+        state.localSearchTimer = null;
+      }
+      const q = state.localSearchQuery.trim();
+      const seq = ++state.localSearchSeq;
+      if (!q) {
+        state.localSearchLoading = false;
+        state.localSearchData = null;
+        patchLocalSearchDom();
+        return;
+      }
+      state.localSearchLoading = true;
+      patchLocalSearchDom();
+      const res = await rpc('local_search', {
+        q,
+        scope: state.localSearchScope,
+        limit: 20,
+      }).catch(() => ({ ok: false, items: [], error: '检索请求失败' }));
+      if (seq !== state.localSearchSeq) return;
+      state.localSearchLoading = false;
+      state.localSearchData = res && res.ok ? res : { ok: false, items: [], error: (res && res.error) || '检索失败' };
+      patchLocalSearchDom();
+    }
+
+    function scheduleLocalSearch() {
+      if (state.localSearchTimer) clearTimeout(state.localSearchTimer);
+      if (!state.localSearchQuery.trim()) {
+        runLocalSearchNow();
+        return;
+      }
+      state.localSearchTimer = setTimeout(() => {
+        state.localSearchTimer = null;
+        runLocalSearchNow();
+      }, 200);
+    }
+
+    root.addEventListener('compositionstart', (e) => {
+      if (e.target && e.target.id === 'hc-local-search') state.localSearchComposing = true;
+    });
+    root.addEventListener('compositionend', (e) => {
+      if (e.target && e.target.id === 'hc-local-search') {
+        state.localSearchComposing = false;
+        state.localSearchQuery = e.target.value;
+        scheduleLocalSearch();
+      }
+    });
+    root.addEventListener('focusout', (e) => {
+      if (e.target && e.target.id === 'hc-local-search') state.localSearchComposing = false;
+    });
+
     root.addEventListener('input', (e) => {
+      if (e.target && e.target.id === 'hc-local-search') {
+        if (state.localSearchComposing || e.isComposing) return;
+        state.localSearchQuery = e.target.value;
+        scheduleLocalSearch();
+        return;
+      }
       if (e.target && e.target.id === 'hc-skill-search') {
         state.skillQuery = e.target.value;
         render();
@@ -1976,7 +2160,7 @@
         return;
       }
 
-      const btn = e.target.closest('[data-act],[data-open-view],[data-sub],[data-pal],[data-status],[data-idea-filter],[data-loop-status],[data-sk-days],[data-sk-filter],[data-sk-sort]');
+      const btn = e.target.closest('[data-act],[data-open-view],[data-sub],[data-pal],[data-status],[data-idea-filter],[data-loop-status],[data-sk-days],[data-sk-filter],[data-sk-sort],[data-local-scope]');
       if (!btn) {
         if (state.openMenuKey || state.settingsOpen || state.skinMenuOpen) { state.openMenuKey = ''; state.settingsOpen = false; state.skinMenuOpen = false; state.skinDrop = ''; render(); }
         return;
@@ -2076,7 +2260,9 @@
         if (!result?.ok) { showToast(result?.error || '切换失败'); return; }
         state.switchingWorkspace = false;
         state.skillsData = null;
+        state.localSearchData = null;
         await loadSnapshot(false);
+        if (state.localSearchQuery.trim()) runLocalSearchNow();
         if (state.data?.workspaceDir === result.workspaceDir) showToast('已切换主工作区');
         return;
       }
@@ -2291,6 +2477,38 @@
       if (act === 'chat-issue') {
         const it = state.data.board.issues.find((x) => x.code === btn.dataset.code);
         if (it) await sendToChat(`处理 ${it.code}`, `@@Harness产品经理 请处理迭代需求 ${it.code}「${it.title}」（分类：${it.category}，严重度：${it.severity}，现象：${it.detail}，改动位置：${it.target}）。`);
+        return;
+      }
+      if (btn.dataset.localScope) {
+        state.localSearchScope = btn.dataset.localScope || 'all';
+        root.querySelectorAll('[data-local-scope]').forEach((c) => {
+          c.classList.toggle('is-on', c.dataset.localScope === state.localSearchScope);
+        });
+        if (state.localSearchQuery.trim()) runLocalSearchNow();
+        return;
+      }
+      if (act === 'local-search-reindex') {
+        if (state.localSearchReindexing) return;
+        state.localSearchReindexing = true;
+        showToast('正在增量刷新本地索引…');
+        try {
+          const res = await rpc('local_search_reindex', {}).catch(() => ({ ok: false }));
+          if (res && res.ok) {
+            const st = res.stats || {};
+            showToast(`索引已刷新：共 ${st.total_count ?? 0} 条（更新 ${res.upserted ?? 0} · 耗时 ${res.elapsed_ms ?? 0} ms）`);
+            if (state.localSearchQuery.trim()) await runLocalSearchNow();
+          } else {
+            showToast((res && res.error) || '刷新索引失败');
+          }
+        } finally {
+          state.localSearchReindexing = false;
+        }
+        return;
+      }
+      if (act === 'local-search-session') {
+        const title = btn.dataset.title || '历史记录';
+        const snippet = btn.dataset.snippet || '';
+        showToast(`${title}：${snippet.slice(0, 80)}`);
         return;
       }
       if (act === 'preview-file') {
@@ -2780,6 +2998,10 @@
           mediaQuery.removeEventListener('change', onMediaChange);
         }
         clearTimeout(toastTimer);
+        if (state.localSearchTimer) {
+          clearTimeout(state.localSearchTimer);
+          state.localSearchTimer = null;
+        }
       },
     };
 
