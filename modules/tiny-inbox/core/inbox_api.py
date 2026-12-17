@@ -30,6 +30,7 @@ from zoneinfo import ZoneInfo
 import inbox_avatars
 import inbox_digest
 import inbox_imap
+import inbox_recordings
 import inbox_store
 import inbox_profile
 import inbox_sources
@@ -1015,6 +1016,22 @@ def make_handler(token: str, sync_callback: Callable[[], dict[str, Any]] | None 
                 self._send_json({"ok": True, "thread": thread})
                 return
 
+            if path == "/api/recordings/status":
+                self._send_json(inbox_recordings.get_recordings_status())
+                return
+
+            if path == "/api/recordings/auth/poll":
+                sid = (qs.get("session_id") or [""])[0]
+                self._send_json(inbox_recordings.poll_recording_auth(sid))
+                return
+
+            if path.startswith("/api/recordings/") and path.endswith("/markdown"):
+                uid = urllib.parse.unquote(path[len("/api/recordings/") : -len("/markdown")])
+                inc_tr = (qs.get("transcript") or ["0"])[0] in ("1", "true", "yes")
+                res = inbox_recordings.get_recording_markdown(uid, include_transcript=inc_tr)
+                self._send_json(res, 200 if res.get("ok") else 404)
+                return
+
             if path == "/api/sources":
                 self._send_json({"ok": True, "sources": inbox_sources.listing(), "profile": inbox_threads.profile()})
                 return
@@ -1235,7 +1252,18 @@ def make_handler(token: str, sync_callback: Callable[[], dict[str, Any]] | None 
             if path == "/api/todos/done":
                 uids = [str(u) for u in body.get("uids") or [] if u] if isinstance(body.get("uids"), list) else []
                 done = bool(body.get("done", True))
-                changed = inbox_store.set_todo_done(uids, done=done)
+                normal_uids: list[str] = []
+                changed = 0
+                for u in uids:
+                    rec_uid, task_id = inbox_recordings.parse_recording_task_uid(u)
+                    if rec_uid and task_id:
+                        r = inbox_recordings.toggle_recording_task_done(rec_uid, task_id, done=done)
+                        if r.get("ok"):
+                            changed += 1
+                    else:
+                        normal_uids.append(u)
+                if normal_uids:
+                    changed += inbox_store.set_todo_done(normal_uids, done=done)
                 _mark_staging_done(uids, done=done)
                 publish_update("todo_done")
                 self._send_json({"ok": True, "changed": changed, "counts": inbox_store.get_counts()})
@@ -1248,9 +1276,133 @@ def make_handler(token: str, sync_callback: Callable[[], dict[str, Any]] | None 
                 if triage not in {"dismissed", "maybe_related"}:
                     self._send_json({"ok": False, "error": "triage 只能是 dismissed 或 maybe_related"}, 400)
                     return
-                changed = inbox_store.set_triage(uids, triage, maybe_note=str(body.get("note") or "").strip()[:200])
+                normal_uids: list[str] = []
+                changed = 0
+                for u in uids:
+                    rec_uid, task_id = inbox_recordings.parse_recording_task_uid(u)
+                    if rec_uid and task_id and triage == "dismissed":
+                        r = inbox_recordings.dismiss_recording_task(rec_uid, task_id)
+                        if r.get("ok"):
+                            changed += 1
+                    else:
+                        normal_uids.append(u)
+                if normal_uids:
+                    changed += inbox_store.set_triage(normal_uids, triage, maybe_note=str(body.get("note") or "").strip()[:200])
                 publish_update("triage")
                 self._send_json({"ok": True, "changed": changed, "counts": inbox_store.get_counts()})
+                return
+
+            if path == "/api/recordings/config":
+                st = inbox_recordings.update_recordings_config(body if isinstance(body, dict) else {})
+                publish_update("recordings_config")
+                self._send_json({"ok": True, "state": st, "status": inbox_recordings.get_recordings_status()})
+                return
+
+            if path == "/api/recordings/sync":
+                provider = str(body.get("provider") or "all").strip()
+                force = bool(body.get("force", True))
+                try:
+                    include_latest = max(0, min(5, int(body.get("include_latest") or 0)))
+                except (ValueError, TypeError):
+                    include_latest = 0
+                res = inbox_recordings.sync_all_recordings(provider=provider, force=force, include_latest=include_latest)
+                if res.get("added") or res.get("updated"):
+                    publish_update("recordings_sync")
+                self._send_json({**res, "counts": inbox_store.get_counts(), "status": inbox_recordings.get_recordings_status()})
+                return
+
+            if path == "/api/recordings/ingest":
+                items = body.get("items") if isinstance(body.get("items"), list) else ([body] if body.get("title") or body.get("summary") or body.get("id") else [])
+                res = inbox_recordings.ingest_recordings(items)
+                if res.get("added") or res.get("updated"):
+                    publish_update("recordings_ingest")
+                self._send_json({**res, "counts": inbox_store.get_counts()})
+                return
+
+            if path == "/api/recordings/extract-url":
+                url = str(body.get("url") or "").strip()
+                res = inbox_recordings.extract_recording_from_url(
+                    url,
+                    origin_channel=str(body.get("origin_channel") or ""),
+                    origin_sender=str(body.get("origin_sender") or ""),
+                    origin_uid=str(body.get("origin_uid") or ""),
+                )
+                if res.get("added") or res.get("updated"):
+                    publish_update("recordings_extract")
+                self._send_json({**res, "counts": inbox_store.get_counts()}, 200 if res.get("ok") else 400)
+                return
+
+            if path == "/api/recordings/task-todo":
+                uid = str(body.get("uid") or "").strip()
+                task_id = str(body.get("task_id") or "").strip()
+                res = inbox_recordings.promote_recording_task_to_todo(uid, task_id)
+                if res.get("ok"):
+                    publish_update("todo_added")
+                self._send_json({**res, "counts": inbox_store.get_counts()}, 200 if res.get("ok") else 400)
+                return
+
+            if path == "/api/recordings/task-done":
+                uid = str(body.get("uid") or "").strip()
+                task_id = str(body.get("task_id") or "").strip()
+                done = bool(body.get("done", True))
+                res = inbox_recordings.toggle_recording_task_done(uid, task_id, done=done)
+                if res.get("ok"):
+                    _mark_staging_done([f"{uid}#{task_id}"], done=done)
+                    publish_update("todo_done")
+                self._send_json({**res, "counts": inbox_store.get_counts()}, 200 if res.get("ok") else 400)
+                return
+
+            if path == "/api/recordings/task-dismiss":
+                uid = str(body.get("uid") or "").strip()
+                task_id = str(body.get("task_id") or "").strip()
+                res = inbox_recordings.dismiss_recording_task(uid, task_id)
+                if res.get("ok"):
+                    publish_update("triage")
+                self._send_json({**res, "counts": inbox_store.get_counts()}, 200 if res.get("ok") else 400)
+                return
+
+            if path == "/api/recordings/reanalyze":
+                uid = str(body.get("uid") or "").strip()
+                res = inbox_recordings.reanalyze_recordings(uid=uid)
+                if res.get("ok"):
+                    publish_update("recordings_reanalyze")
+                self._send_json({**res, "counts": inbox_store.get_counts(), "status": inbox_recordings.get_recordings_status()})
+                return
+
+            if path == "/api/recordings/backfill-group":
+                try:
+                    days = max(1, min(90, int(body.get("days") or 7)))
+                except (ValueError, TypeError):
+                    days = 7
+                res = inbox_recordings.backfill_group_recordings(days=days)
+                if res.get("added") or res.get("updated"):
+                    publish_update("recordings_backfill")
+                self._send_json({**res, "counts": inbox_store.get_counts(), "status": inbox_recordings.get_recordings_status()})
+                return
+
+            if path == "/api/recordings/collect-msg":
+                uids = [str(u) for u in (body.get("uids") if isinstance(body.get("uids"), list) else []) if u]
+                title = str(body.get("title") or "").strip()
+                res = inbox_recordings.collect_messages_as_recording(uids, title=title)
+                if res.get("ok"):
+                    publish_update("recordings_collect")
+                self._send_json({**res, "counts": inbox_store.get_counts()}, 200 if res.get("ok") else 400)
+                return
+
+            if path == "/api/recordings/auth/start":
+                provider = str(body.get("provider") or "").strip()
+                res = inbox_recordings.start_recording_auth(provider)
+                self._send_json(res, 200 if res.get("ok") else 400)
+                return
+
+            if path == "/api/recordings/auth/apikey":
+                res = inbox_recordings.save_getnote_apikey(
+                    api_key=str(body.get("api_key") or ""),
+                    client_id=str(body.get("client_id") or ""),
+                )
+                if res.get("ok"):
+                    publish_update("recordings_auth")
+                self._send_json(res, 200 if res.get("ok") else 400)
                 return
 
             if path == "/api/ingest":
@@ -1299,9 +1451,20 @@ def make_handler(token: str, sync_callback: Callable[[], dict[str, Any]] | None 
                 return
 
             if path == "/api/messages/todo":
-                uids = body.get("uids") if isinstance(body.get("uids"), list) else []
-                msgs = inbox_store.get_messages_by_uids(uids)
-                added = _append_todos_to_staging(msgs, note=str(body.get("note") or ""))
+                uids = [str(u) for u in (body.get("uids") if isinstance(body.get("uids"), list) else []) if u]
+                normal_uids: list[str] = []
+                added: list[str] = []
+                for u in uids:
+                    rec_uid, task_id = inbox_recordings.parse_recording_task_uid(u)
+                    if rec_uid and task_id:
+                        r = inbox_recordings.promote_recording_task_to_todo(rec_uid, task_id)
+                        if r.get("ok"):
+                            added.append(u)
+                    else:
+                        normal_uids.append(u)
+                if normal_uids:
+                    msgs = inbox_store.get_messages_by_uids(normal_uids)
+                    added.extend(_append_todos_to_staging(msgs, note=str(body.get("note") or "")))
                 publish_update("todo_added")
                 self._send_json({"ok": True, "added": added, "path": str(STAGING_TODO_PATH), "counts": inbox_store.get_counts()})
                 return

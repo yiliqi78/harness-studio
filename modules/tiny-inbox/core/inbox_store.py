@@ -642,14 +642,32 @@ def get_counts(conn: sqlite3.Connection | None = None) -> dict[str, int]:
                 SUM(CASE WHEN archived = 0 AND acked = 0 AND source = 'lark' THEN 1 ELSE 0 END) AS unread_lark,
                 SUM(CASE WHEN archived = 0 AND acked = 0 AND source != 'lark' THEN 1 ELSE 0 END) AS unread_mail,
                 SUM(CASE WHEN archived = 0 AND (triage IN ('auto_replied', 'replied_and_task_logged') OR bot_reply_text != '') THEN 1 ELSE 0 END) AS bot_replied,
-                SUM(CASE WHEN archived = 0 AND (triage IN ('task_logged', 'replied_and_task_logged') OR todo_added = 1) THEN 1 ELSE 0 END) AS tasks,
-                SUM(CASE WHEN archived = 0 AND todo_done = 0 AND (task_summary != '' OR todo_added = 1 OR triage IN ('task_logged', 'replied_and_task_logged')) THEN 1 ELSE 0 END) AS todos_open,
+                SUM(CASE WHEN archived = 0 AND source != 'recording' AND (triage IN ('task_logged', 'replied_and_task_logged') OR todo_added = 1) THEN 1 ELSE 0 END) AS tasks,
+                SUM(CASE WHEN archived = 0 AND source != 'recording' AND todo_done = 0 AND (task_summary != '' OR todo_added = 1 OR triage IN ('task_logged', 'replied_and_task_logged')) THEN 1 ELSE 0 END) AS todos_open,
                 SUM(CASE WHEN archived = 0 AND source != 'lark' THEN 1 ELSE 0 END) AS mail_total,
                 SUM(CASE WHEN archived = 1 THEN 1 ELSE 0 END) AS archived
             FROM messages
             """
         ).fetchone()
-        return {k: int(row[k] or 0) for k in row.keys()} if row else {}
+        counts = {k: int(row[k] or 0) for k in row.keys()} if row else {}
+        rec_rows = conn.execute(
+            "SELECT raw_json FROM messages WHERE archived = 0 AND source = 'recording'"
+        ).fetchall()
+        rec_tasks_total = 0
+        rec_todos_open = 0
+        for rr in rec_rows:
+            try:
+                raw = json.loads(rr["raw_json"] or "{}")
+            except (json.JSONDecodeError, TypeError):
+                continue
+            for tk in raw.get("tasks") or []:
+                if isinstance(tk, dict) and tk.get("added_to_todo"):
+                    rec_tasks_total += 1
+                    if not tk.get("done"):
+                        rec_todos_open += 1
+        counts["tasks"] = counts.get("tasks", 0) + rec_tasks_total
+        counts["todos_open"] = counts.get("todos_open", 0) + rec_todos_open
+        return counts
     finally:
         if own:
             conn.close()

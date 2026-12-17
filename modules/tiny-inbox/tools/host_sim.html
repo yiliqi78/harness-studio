@@ -91,6 +91,21 @@
     watcher_config: () => get('/api/watcher/config'), save_watcher_config: (p) => post('/api/watcher/config', p),
     save_mail_account: (p) => post('/api/mail-accounts', p), test_mail_account: (p) => post('/api/mail-accounts/test', p),
     delete_mail_account: (p) => del(`/api/mail-accounts/${enc(p.id || '')}`),
+    recordings_status: () => get('/api/recordings/status'),
+    recordings_config: (p) => post('/api/recordings/config', p),
+    recordings_sync: (p) => post('/api/recordings/sync', p),
+    recordings_ingest: (p) => post('/api/recordings/ingest', p),
+    recordings_extract_url: (p) => post('/api/recordings/extract-url', p),
+    recordings_task_todo: (p) => post('/api/recordings/task-todo', p),
+    recordings_task_done: (p) => post('/api/recordings/task-done', p),
+    recordings_task_dismiss: (p) => post('/api/recordings/task-dismiss', p),
+    recordings_reanalyze: (p) => post('/api/recordings/reanalyze', p),
+    recordings_backfill_group: (p) => post('/api/recordings/backfill-group', p),
+    recordings_collect_msg: (p) => post('/api/recordings/collect-msg', p),
+    recordings_markdown: (p) => get(`/api/recordings/${enc(p.uid || '')}/markdown`, { transcript: p.transcript ? '1' : '0' }),
+    recordings_auth_start: (p) => post('/api/recordings/auth/start', p),
+    recordings_auth_poll: (p) => get('/api/recordings/auth/poll', { session_id: p.session_id || '' }),
+    recordings_auth_apikey: (p) => post('/api/recordings/auth/apikey', p),
     start_conversation: (p) => {
       window.__started = (window.__started || []).concat([p]);
       showStartedSession(p || {});

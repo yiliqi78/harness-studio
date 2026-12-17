@@ -203,6 +203,38 @@ async function handleRpc(action, payload = {}) {
       return callCore('GET', '/api/watcher/config');
     case 'save_watcher_config':
       return callCore('POST', '/api/watcher/config', null, payload);
+    case 'recordings_status':
+      return callCore('GET', '/api/recordings/status');
+    case 'recordings_config':
+      return callCore('POST', '/api/recordings/config', null, payload);
+    case 'recordings_sync':
+      return callCore('POST', '/api/recordings/sync', null, payload);
+    case 'recordings_ingest':
+      return callCore('POST', '/api/recordings/ingest', null, payload);
+    case 'recordings_extract_url':
+      return callCore('POST', '/api/recordings/extract-url', null, payload);
+    case 'recordings_task_todo':
+      return callCore('POST', '/api/recordings/task-todo', null, payload);
+    case 'recordings_task_done':
+      return callCore('POST', '/api/recordings/task-done', null, payload);
+    case 'recordings_task_dismiss':
+      return callCore('POST', '/api/recordings/task-dismiss', null, payload);
+    case 'recordings_reanalyze':
+      return callCore('POST', '/api/recordings/reanalyze', null, payload);
+    case 'recordings_backfill_group':
+      return callCore('POST', '/api/recordings/backfill-group', null, payload);
+    case 'recordings_collect_msg':
+      return callCore('POST', '/api/recordings/collect-msg', null, payload);
+    case 'recordings_markdown':
+      return callCore('GET', `/api/recordings/${encodeURIComponent(String(payload.uid || ''))}/markdown`, {
+        transcript: payload.transcript ? '1' : '0',
+      });
+    case 'recordings_auth_start':
+      return callCore('POST', '/api/recordings/auth/start', null, payload);
+    case 'recordings_auth_poll':
+      return callCore('GET', '/api/recordings/auth/poll', { session_id: String(payload.session_id || '') });
+    case 'recordings_auth_apikey':
+      return callCore('POST', '/api/recordings/auth/apikey', null, payload);
     case 'avatars':
       return callCore('POST', '/api/avatars/batch', null, payload);
     case 'start_conversation':

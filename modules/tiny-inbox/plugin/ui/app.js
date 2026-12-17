@@ -62,6 +62,21 @@
     save_mail_account: (p) => ['POST', '/api/mail-accounts', null, p],
     test_mail_account: (p) => ['POST', '/api/mail-accounts/test', null, p],
     delete_mail_account: (p) => ['DELETE', `/api/mail-accounts/${enc(p.id)}`],
+    recordings_status: () => ['GET', '/api/recordings/status'],
+    recordings_config: (p) => ['POST', '/api/recordings/config', null, p],
+    recordings_sync: (p) => ['POST', '/api/recordings/sync', null, p],
+    recordings_ingest: (p) => ['POST', '/api/recordings/ingest', null, p],
+    recordings_extract_url: (p) => ['POST', '/api/recordings/extract-url', null, p],
+    recordings_task_todo: (p) => ['POST', '/api/recordings/task-todo', null, p],
+    recordings_task_done: (p) => ['POST', '/api/recordings/task-done', null, p],
+    recordings_task_dismiss: (p) => ['POST', '/api/recordings/task-dismiss', null, p],
+    recordings_reanalyze: (p) => ['POST', '/api/recordings/reanalyze', null, p],
+    recordings_backfill_group: (p) => ['POST', '/api/recordings/backfill-group', null, p],
+    recordings_collect_msg: (p) => ['POST', '/api/recordings/collect-msg', null, p],
+    recordings_markdown: (p) => ['GET', `/api/recordings/${enc(p.uid)}/markdown`, { transcript: p.transcript ? '1' : '0' }],
+    recordings_auth_start: (p) => ['POST', '/api/recordings/auth/start', null, p],
+    recordings_auth_poll: (p) => ['GET', '/api/recordings/auth/poll', { session_id: p.session_id || '' }],
+    recordings_auth_apikey: (p) => ['POST', '/api/recordings/auth/apikey', null, p],
   };
   const api = (action, payload = {}) => (ROUTES[action] ? http(...ROUTES[action](payload)) : Promise.resolve({ ok: false, error: `未知操作：${action}` }));
 

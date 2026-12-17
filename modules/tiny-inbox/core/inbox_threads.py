@@ -20,6 +20,7 @@ from typing import Any
 
 import inbox_digest
 import inbox_profile
+import inbox_recordings
 import inbox_sources
 import inbox_store
 
@@ -35,14 +36,14 @@ COLS = (
     "uid, source, account, channel, chat_id, message_id, sender_name, sender_id, sender_type, "
     "sender_email, subject, content, msg_type, attachments_json, sent_at, received_ts, acked, archived, "
     "triage, watcher_note, bot_reply_text, watcher_reason, task_summary, linked_conversation_id, "
-    "todo_added, todo_done, todo_done_ts, todo_note, task_title, maybe_note, link"
+    "todo_added, todo_done, todo_done_ts, todo_note, task_title, maybe_note, link, raw_json"
 )
 TASK_TRIAGE = {"task_logged", "replied_and_task_logged"}
 TASK_SQL = "(task_summary != '' OR todo_added = 1 OR triage IN ('task_logged', 'replied_and_task_logged'))"
 REPLIED_TRIAGE = {"auto_replied", "replied_and_task_logged"}
 MAYBE_TRIAGE = "maybe_related"
-# 按「一封一封」排版的会话类型：邮件和条目流。其余按对话气泡排
-DOC_KINDS = {"mail", "feed"}
+# 按「一封一封」排版的会话类型：邮件、条目流和录音文档。其余按对话气泡排
+DOC_KINDS = {"mail", "feed", "recording"}
 _TAG_RE = re.compile(r"</?(?:p|br|div|span|b|i|u|a|at|strong|em)\b[^>]*>", re.I)
 
 
@@ -192,7 +193,7 @@ def _mail_thread_where(tid: str) -> tuple[str, list[Any], str | None]:
     account, _, subj = tid[5:].partition(":")
     feeds = sorted(inbox_sources.feed_labels())
     not_feed = f" AND source NOT IN ({','.join('?' for _ in feeds)})" if feeds else ""
-    return f"source != 'lark'{not_feed} AND account = ?", [*feeds, account], subj
+    return f"source NOT IN ('lark', 'recording'){not_feed} AND account = ?", [*feeds, account], subj
 
 
 inbox_sources.register(
@@ -208,13 +209,14 @@ inbox_sources.register(
         caps=frozenset({"reply", "media", "avatar", "watch"}),
     )
 )
-# 邮箱排在内置来源的最后：库里 source 既不是 lark 也不是登记过的条目流的，都按邮件处理（和重构前一致）
+inbox_recordings.register_recording_source()
+# 邮箱排在内置来源的最后：库里 source 既不是 lark、recording 也不是登记过的条目流的，都按邮件处理（和重构前一致）
 inbox_sources.register(
     inbox_sources.Source(
         id="mail",
         label="邮箱",
         kinds={"mail": "邮件"},
-        owns=lambda src: src != "lark" and src not in inbox_sources.feed_labels(),
+        owns=lambda src: src not in {"lark", "recording"} and src not in inbox_sources.feed_labels(),
         owns_thread=lambda tid: tid.startswith("mail:"),
         thread_key=_mail_thread_key,
         thread_where=_mail_thread_where,
@@ -278,6 +280,13 @@ def _sender(row: sqlite3.Row, kind: str, names: dict[str, str], selfs: set[str])
 
 
 def _preview(body: dict[str, Any]) -> str:
+    rec = body.get("recording")
+    if isinstance(rec, dict) and rec:
+        if rec.get("pending_auth"):
+            return "已收录链接，完成飞书妙记扫码授权后自动补全总结与待办"
+        hs = rec.get("highlights") or []
+        if hs:
+            return str(hs[0])[:120]
     text = re.sub(r"[*`>#]", "", str(body.get("text") or ""))
     text = re.sub(r"\s+", " ", text).strip()
     if text:
@@ -416,6 +425,29 @@ def query_threads(search: str = "") -> dict[str, Any]:
                 other = next((r["sender_id"] for r in reversed(trows) if (r["sender_id"] or "").startswith("ou_") and r["sender_id"] not in selfs), "")
                 t["avatar"] = f"user:{other}" if other else ""
                 t["with_bot"] = (last["channel"] or "").startswith("私聊助手:")
+            elif kind == "recording":
+                rec = (_body(last, kind).get("recording") or {}) if last else {}
+                rec_tasks = [x for x in (rec.get("tasks") or []) if isinstance(x, dict)]
+                direct_open = sum(1 for x in rec_tasks if x.get("added_to_todo") and not x.get("done"))
+                direct_total = sum(1 for x in rec_tasks if x.get("added_to_todo"))
+                review_open = sum(1 for x in rec_tasks if x.get("relevance") == "review" and not x.get("added_to_todo") and not x.get("dismissed"))
+                t["avatar"] = ""
+                t["account"] = last["account"]
+                t["provider"] = str(rec.get("provider_label") or last["channel"] or "录音")
+                t["from_name"] = t["provider"]
+                t["from_email"] = ""
+                t["tasks"] = direct_open
+                t["recording_meta"] = {
+                    "provider": str(rec.get("provider") or last["account"] or ""),
+                    "duration_label": str(rec.get("duration_label") or ""),
+                    "participant_count": int(rec.get("participant_count") or len(rec.get("participants") or [])),
+                    "task_count": len(rec_tasks),
+                    "direct_count": direct_total,
+                    "direct_open": direct_open,
+                    "review_count": review_open,
+                    "pending_auth": bool(rec.get("pending_auth")),
+                    "origin_channel": str(rec.get("origin_channel") or ""),
+                }
             else:
                 addr = (last["sender_email"] or last["sender_id"] or "").lower()
                 t["avatar"] = f"mail:{addr}" if "@" in addr else ""
@@ -436,11 +468,11 @@ def query_threads(search: str = "") -> dict[str, Any]:
             "counts": inbox_store.get_counts(conn),
             "assistant_avatar": assistant_avatar_key(),
             "profile": profile(),
-            # 筛选栏上要出现的会话类型：内置的群聊、私聊、邮件，加上已经有会话的其他类型
+            # 筛选栏上要出现的会话类型：内置的群聊、私聊、邮件、录音，加上已经有会话的其他类型
             "kinds": [
                 {"id": k, "label": v}
                 for k, v in inbox_sources.kind_labels().items()
-                if k in {"group", "dm", "mail"} or any(t["kind"] == k for t in out)
+                if k in {"group", "dm", "mail", "recording"} or any(t["kind"] == k for t in out)
             ],
             "now": time.time(),
         }
@@ -531,6 +563,13 @@ def get_thread(tid: str, limit: int = PAGE_SIZE, before_ts: float | None = None,
             other = next((r["sender_id"] for r in reversed(rows) if (r["sender_id"] or "").startswith("ou_") and r["sender_id"] not in selfs), "")
             t["avatar"] = f"user:{other}" if other else ""
             t["with_bot"] = (last["channel"] or "").startswith("私聊助手:")
+        elif kind == "recording":
+            rec = (_body(last, kind).get("recording") or {}) if last else {}
+            t["avatar"] = ""
+            t["account"] = last["account"]
+            t["provider"] = str(rec.get("provider_label") or last["channel"] or "录音")
+            t["from_name"] = t["provider"]
+            t["from_email"] = ""
         else:
             addr = (last["sender_email"] or last["sender_id"] or "").lower()
             t["avatar"] = f"mail:{addr}" if "@" in addr else ""
@@ -580,19 +619,82 @@ def build_today(period: str = "today") -> dict[str, Any]:
         names = _name_map(conn)
         selfs = self_ids()
 
-        todos = [_todo_item(r, names, selfs) for r in rows if is_task(r) and not r["archived"]]
+        todos = [_todo_item(r, names, selfs) for r in rows if r["source"] != "recording" and is_task(r) and not r["archived"]]
         carry_total = int(
             conn.execute(
-                f"SELECT COUNT(*) FROM messages WHERE received_ts < ? AND archived = 0 AND todo_done = 0 AND {TASK_SQL}",
+                f"SELECT COUNT(*) FROM messages WHERE received_ts < ? AND archived = 0 AND source != 'recording' AND todo_done = 0 AND {TASK_SQL}",
                 (since_ts,),
             ).fetchone()[0]
         )
         carry_rows = conn.execute(
-            f"SELECT {COLS} FROM messages WHERE received_ts < ? AND archived = 0 AND todo_done = 0 AND {TASK_SQL} "
+            f"SELECT {COLS} FROM messages WHERE received_ts < ? AND archived = 0 AND source != 'recording' AND todo_done = 0 AND {TASK_SQL} "
             "ORDER BY received_ts DESC LIMIT 60",
             (since_ts,),
         ).fetchall()
         carry = [_todo_item(r, names, selfs) for r in carry_rows]
+
+        # 接通录音子任务：把每条录音中已加入待办的子任务逐条展开进「小念待办」，待确认子任务放进「可能与你有关」
+        rec_rows = conn.execute(
+            f"SELECT {COLS} FROM messages WHERE source = 'recording' AND archived = 0 ORDER BY received_ts DESC LIMIT 120"
+        ).fetchall()
+        rec_maybe: list[dict[str, Any]] = []
+        for rr in rec_rows:
+            tid, kind, title = thread_key(rr)
+            rec = (_body(rr, kind).get("recording") or {})
+            prov_label = str(rec.get("provider_label") or rr["channel"] or "录音")
+            rec_title = str(rec.get("title") or title or "未命名录音")
+            rec_ts = float(rr["received_ts"] or rec.get("ts") or 0)
+            for tk in rec.get("tasks") or []:
+                if not isinstance(tk, dict):
+                    continue
+                tk_id = str(tk.get("id") or "").strip()
+                tk_title = str(tk.get("title") or "").strip()
+                if not tk_id or not tk_title:
+                    continue
+                comp_uid = f"{rr['uid']}#{tk_id}"
+                if tk.get("added_to_todo"):
+                    item = {
+                        "uid": comp_uid,
+                        "recording_uid": rr["uid"],
+                        "task_id": tk_id,
+                        "thread_id": tid,
+                        "kind": "recording",
+                        "thread_title": rec_title,
+                        "task": tk_title,
+                        "title": tk_title,
+                        "note": "",
+                        "text": tk_title,
+                        "full": str(rec.get("summary_display_md") or rec.get("summary_md") or "")[:1200],
+                        "sender": {"name": f"录音 · {prov_label}", "avatar": ""},
+                        "ts": rec_ts,
+                        "by": "xn",
+                        "done": bool(tk.get("done")),
+                        "done_ts": float(tk.get("done_ts") or 0),
+                        "cover": None,
+                        "due": str(tk.get("due") or ""),
+                        "reason": str(tk.get("reason") or ""),
+                    }
+                    if rec_ts >= since_ts:
+                        todos.append(item)
+                    elif not item["done"]:
+                        carry.append(item)
+                        carry_total += 1
+                elif tk.get("relevance") == "review" and not tk.get("dismissed"):
+                    rec_maybe.append(
+                        {
+                            "uid": comp_uid,
+                            "recording_uid": rr["uid"],
+                            "task_id": tk_id,
+                            "thread_id": tid,
+                            "kind": "recording",
+                            "thread_title": rec_title,
+                            "sender": {"name": f"录音 · {prov_label}", "avatar": ""},
+                            "ts": rec_ts,
+                            "text": _snip(tk_title, 90),
+                            "full": str(rec.get("summary_display_md") or rec.get("summary_md") or "")[:1200],
+                            "why": str(tk.get("reason") or "录音里未明确负责人，待你确认"),
+                        }
+                    )
 
         replied = [r for r in rows if r["bot_reply_text"] or r["triage"] in REPLIED_TRIAGE]
         replies = []
@@ -617,7 +719,7 @@ def build_today(period: str = "today") -> dict[str, Any]:
         # 可能与你有关：助手拿不准要不要你处理的，等你自己扫一眼后转成待办或标成不用管
         maybe = []
         for r in rows:
-            if r["triage"] != MAYBE_TRIAGE or r["archived"] or is_task(r):
+            if r["source"] == "recording" or r["triage"] != MAYBE_TRIAGE or r["archived"] or is_task(r):
                 continue
             tid, kind, title = thread_key(r)
             who = _sender(r, kind, names, selfs)
@@ -634,6 +736,7 @@ def build_today(period: str = "today") -> dict[str, Any]:
                     "why": r["maybe_note"] or r["watcher_reason"] or "",
                 }
             )
+        maybe.extend(rec_maybe)
 
         # 助手这段时间经手的事，按时间倒着排：回了谁、记了哪件待办、哪条拿不准，加上它自己登记的别的事
         actions: list[dict[str, Any]] = []

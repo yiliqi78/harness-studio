@@ -35,6 +35,7 @@ if _SCRIPT_DIR not in sys.path:
 import inbox_api
 import inbox_imap
 import inbox_profile
+import inbox_recordings
 import inbox_store
 
 _IN_DAEMON_API = False
@@ -453,6 +454,30 @@ def append_messages(new_items: list[dict[str, Any]], strict_db: bool = False) ->
 
     effective_added = sql_added if strict_db else max(added, sql_added)
     if effective_added > 0:
+        # 检测新飞书消息中的笔记链接（飞书妙记、Get笔记）与群文字会议纪要，后台自动整理并入录音通道
+        lark_with_minutes = [
+            it
+            for it in new_items
+            if isinstance(it, dict)
+            and it.get("source") == "lark"
+            and inbox_recordings.has_group_recording_candidate(
+                f"{it.get('content') or ''}\n{it.get('link') or ''}"
+            )
+        ]
+        if lark_with_minutes:
+            def _bg_extract_minutes(batch: list[dict[str, Any]]) -> None:
+                try:
+                    res = inbox_recordings.extract_recordings_from_lark_messages(batch)
+                    if res.get("extracted"):
+                        if _IN_DAEMON_API:
+                            inbox_api.publish_update("recordings_group_extract")
+                        else:
+                            inbox_api.ping_running_api("recordings_group_extract")
+                except Exception as exc:
+                    log(f"[recordings] group link extract error: {exc}")
+
+            threading.Thread(target=_bg_extract_minutes, args=(lark_with_minutes,), daemon=True).start()
+
         if _IN_DAEMON_API:
             inbox_api.publish_update("new_messages")
         else:
@@ -2531,6 +2556,32 @@ def _resolve_daemon_port(port: int | None = None) -> int:
     return parsed
 
 
+def recordings_poll_loop(stop_event: threading.Event) -> None:
+    """后台增量同步已启用的录音渠道（得到大脑、飞书妙记），仅拉取水位线之后的新录音。"""
+    stop_event.wait(15)
+    while not stop_event.is_set():
+        interval = 120
+        try:
+            st = inbox_recordings.load_recordings_state()
+            interval = max(30, int(st.get("poll_interval_sec") or 120))
+            if any((p or {}).get("enabled") for p in (st.get("providers") or {}).values()):
+                res = inbox_recordings.sync_all_recordings(force=False)
+                if res.get("added") or res.get("updated"):
+                    log(f"[recordings] synced (+{res.get('added', 0)} added, {res.get('updated', 0)} updated)")
+                    if _IN_DAEMON_API:
+                        inbox_api.publish_update("recordings_sync")
+                    else:
+                        inbox_api.ping_running_api("recordings_sync")
+                if res.get("errors"):
+                    update_health("recordings", False, "; ".join(res["errors"])[:200])
+                else:
+                    update_health("recordings", True, "正常")
+        except Exception as exc:
+            log(f"[recordings] poll exception: {exc}")
+            update_health("recordings", False, str(exc)[:200])
+        stop_event.wait(interval)
+
+
 def run_daemon(port: int | None = None) -> int:
     global _IN_DAEMON_API
     init_config(force=False)
@@ -2550,10 +2601,12 @@ def run_daemon(port: int | None = None) -> int:
         ma, merr = poll_mail_list_once(cfg, seed_only=False)
         imap_recs, ierrs = inbox_imap.poll_all_imap_accounts()
         ia = append_messages(imap_recs) if imap_recs else 0
+        rec_res = inbox_recordings.sync_all_recordings(force=False)
+        ra = int(rec_res.get("added") or 0)
         if la and should_trigger_local_watcher(cfg):
             trigger_watcher_async(cfg)
-        all_errs = [*lerrs, *([merr] if merr else []), *ierrs]
-        return {"ok": True, "lark_added": la, "agently_mail_added": ma, "imap_added": ia, "errors": all_errs}
+        all_errs = [*lerrs, *([merr] if merr else []), *ierrs, *(rec_res.get("errors") or [])]
+        return {"ok": True, "lark_added": la, "agently_mail_added": ma, "imap_added": ia, "recordings_added": ra, "errors": all_errs}
 
     api_port = _resolve_daemon_port(port)
     api_server, _, actual_port, _ = inbox_api.start_api_server(port=api_port, sync_callback=_manual_sync)
@@ -2571,6 +2624,8 @@ def run_daemon(port: int | None = None) -> int:
     lark_ws_thread.start()
     imap_thread = threading.Thread(target=imap_poll_loop, args=(stop_event,), daemon=True)
     imap_thread.start()
+    recordings_thread = threading.Thread(target=recordings_poll_loop, args=(stop_event,), daemon=True)
+    recordings_thread.start()
 
     while not stop_event.is_set():
         cfg = load_config()
@@ -2599,6 +2654,7 @@ def run_daemon(port: int | None = None) -> int:
     mail_thread.join(timeout=5)
     lark_ws_thread.join(timeout=5)
     imap_thread.join(timeout=5)
+    recordings_thread.join(timeout=5)
     log("[daemon] stopped cleanly")
     return 0
 
@@ -3341,6 +3397,13 @@ def main() -> int:
     p_ing.add_argument("--label", default="", help="界面上显示的名字，第一次投时给")
     p_ing.add_argument("--file", default="-", help="条目数组的 JSON 文件，默认读标准输入")
 
+    p_rec = sub.add_parser("recording", help="录音通道管理：查看状态、增量同步、通用录音 JSON 投递或按链接提取")
+    p_rec.add_argument("action", choices=["status", "sync", "ingest", "extract-url"])
+    p_rec.add_argument("--provider", default="all", help="sync 时指定渠道：all / getnote / feishu_minutes")
+    p_rec.add_argument("--include-latest", type=int, default=0, help="试拉最近 N 条录音")
+    p_rec.add_argument("--file", default="-", help="ingest 时指定录音 JSON 文件路径，默认标准输入")
+    p_rec.add_argument("--url", default="", help="extract-url 时指定飞书妙记或 Get笔记链接")
+
     p_act = sub.add_parser("log-action", help="登记一件助手经手的事，显示在收件箱的经手记录里")
     p_act.add_argument("--kind", default="other", help="digest / collect / other 等")
     p_act.add_argument("--title", required=True)
@@ -3382,6 +3445,30 @@ def main() -> int:
         return cmd_ack(args.uids, ack_all=args.all)
     if args.cmd == "ingest":
         return cmd_ingest(args.source, args.label, args.file)
+    if args.cmd == "recording":
+        if args.action == "status":
+            print(json.dumps(inbox_recordings.get_recordings_status(), ensure_ascii=False, indent=2))
+            return 0
+        if args.action == "sync":
+            res = inbox_recordings.sync_all_recordings(provider=args.provider, force=True, include_latest=args.include_latest)
+            if res.get("added") or res.get("updated"):
+                inbox_api.ping_running_api("cli_recordings_sync")
+            print(json.dumps(res, ensure_ascii=False, indent=2))
+            return 0 if res.get("ok") else 1
+        if args.action == "extract-url":
+            res = inbox_recordings.extract_recording_from_url(args.url)
+            if res.get("added") or res.get("updated"):
+                inbox_api.ping_running_api("cli_recordings_extract")
+            print(json.dumps(res, ensure_ascii=False, indent=2))
+            return 0 if res.get("ok") else 1
+        raw = sys.stdin.read() if args.file == "-" else Path(args.file).read_text(encoding="utf-8")
+        payload = json.loads(raw)
+        items = payload if isinstance(payload, list) else (payload.get("items") if isinstance(payload, dict) and isinstance(payload.get("items"), list) else [payload])
+        res = inbox_recordings.ingest_recordings(items)
+        if res.get("added") or res.get("updated"):
+            inbox_api.ping_running_api("cli_recordings_ingest")
+        print(json.dumps(res, ensure_ascii=False, indent=2))
+        return 0
     if args.cmd == "unjudged":
         return cmd_unjudged(args.period, args.limit)
     if args.cmd == "flag":
