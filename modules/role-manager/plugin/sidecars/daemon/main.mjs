@@ -149,6 +149,21 @@ async function handleRpc(action, payload = {}) {
           force: Boolean(payload.force),
         },
       );
+    case 'role_memory_health':
+      return callCore(
+        'GET',
+        `/api/roles/${encodeURIComponent(String(payload.id || ''))}/memory-health`,
+      );
+    case 'role_file_diff':
+      return callCore(
+        'POST',
+        `/api/roles/${encodeURIComponent(String(payload.id || ''))}/file/diff`,
+        null,
+        {
+          path: payload.path || '',
+          content: payload.content ?? '',
+        },
+      );
     case 'role_init_module':
       return callCore(
         'POST',

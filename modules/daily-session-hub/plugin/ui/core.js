@@ -161,6 +161,11 @@
       sessionFilter: 'today',
       hidePinned: true,
       sessionQuery: '',
+      localSearchScope: 'all', // all | sessions | docs | memory
+      localSearchLoading: false,
+      localSearchData: null,
+      localSearchSeq: 0,
+      localSearchTimer: null,
       selectedSessionId: '',
       selectedDetail: null,
       detailLoading: false,
@@ -593,9 +598,11 @@
       render();
     }
 
-    async function openSessionDetail(convId) {
+    async function openSessionDetail(convId, fallback = null) {
       state.selectedSessionId = convId;
-      state.selectedDetail = state.sessions.find((s) => s.id === convId) || null;
+      state.selectedDetail = state.sessions.find((s) => s.id === convId)
+        || state.archivedSessions.find((s) => s.id === convId)
+        || null;
       state.detailLoading = true;
       state.renamingInDetail = false;
       render();
@@ -603,6 +610,14 @@
       if (state.selectedSessionId !== convId) return;
       if (res && res.ok && res.detail) state.selectedDetail = res.detail;
       state.detailLoading = false;
+      if (!state.selectedDetail) {
+        state.selectedSessionId = '';
+        if (fallback && fallback.snippet) {
+          showToast(`${fallback.title || '历史会话'}：${fallback.snippet.slice(0, 80)}`);
+        } else {
+          showToast((res && res.error) || '未找到该会话的完整详情');
+        }
+      }
       render();
     }
 
@@ -702,7 +717,17 @@
 
     function renderDetailColumn() {
       const d = state.selectedDetail;
-      if (!d) return '';
+      if (!d) {
+        if (!state.detailLoading) return '';
+        return `
+          <div class="dsh-detail-head">
+            <button type="button" class="dsh-btn xs ghost" data-action="detail-back">← 返回列表</button>
+          </div>
+          <div class="dsh-detail-body">
+            <div class="dsh-local-empty">正在加载会话详情…</div>
+          </div>
+        `;
+      }
       const timeline = Array.isArray(d.timeline) ? d.timeline : [];
       return `
         <div class="dsh-detail-head">
@@ -1340,7 +1365,7 @@
             <button type="button" class="dsh-tab${state.sessionFilter === 'running' ? ' active' : ''}" data-session-filter="running">运行中</button>
             <button type="button" class="dsh-tab${state.sessionFilter === 'archived' ? ' active' : ''}" data-session-filter="archived">已归档</button>
           </div>
-          <input class="dsh-search" type="search" placeholder="搜标题、项目或走向…" value="${esc(state.sessionQuery)}" data-input="session-search" />
+          <input class="dsh-search" type="search" placeholder="搜标题、文档、记忆或便签…" value="${esc(state.sessionQuery)}" data-input="session-search" />
           ${state.sessionFilter !== 'archived' ? `
             <button type="button" class="dsh-btn xs soft${state.batchRenaming ? ' is-busy' : ''}" data-action="batch-auto-rename-ask" ${state.batchRenaming || state.autoRenamingId ? 'disabled' : ''} data-tip="按当前话题走向一键重命名今日未置顶会话（自动跳过未变动会话）">${state.batchRenaming ? `重命名中 ${clamp(Math.round(state.renameProg.percent || 8), 6, 100)}%` : '重命名今日'}</button>
           ` : ''}
@@ -1408,6 +1433,7 @@
 
         <div class="dsh-scroll" data-scroll-key="left">
           ${renderSessionCardsHtml()}
+          ${renderLocalSearchSectionHtml()}
         </div>
       `;
     }
@@ -1898,11 +1924,128 @@
       }
     }
 
+    function renderLocalHighlightText(snippet, highlights) {
+      const text = String(snippet || '');
+      const spans = Array.isArray(highlights) ? highlights : [];
+      if (!spans.length) return esc(text);
+      const chars = Array.from(text);
+      let out = '';
+      let pos = 0;
+      for (const pair of spans) {
+        if (!Array.isArray(pair) || pair.length < 2) continue;
+        const s = Math.max(pos, Math.min(chars.length, Number(pair[0]) || 0));
+        const e = Math.max(s, Math.min(chars.length, Number(pair[1]) || 0));
+        if (e <= s) continue;
+        out += esc(chars.slice(pos, s).join('')) + `<mark class="dsh-search-mark">${esc(chars.slice(s, e).join(''))}</mark>`;
+        pos = e;
+      }
+      out += esc(chars.slice(pos).join(''));
+      return out;
+    }
+
+    function renderLocalSearchSectionHtml() {
+      const q = state.sessionQuery.trim();
+      if (!q) return '';
+      const data = state.localSearchData;
+      const items = (data && data.ok && Array.isArray(data.items)) ? data.items : [];
+      const scopeMap = { all: '全部', sessions: '对话', docs: '文档', memory: '记忆' };
+      const scopeLbl = (sc) => (sc === 'memory' ? '记忆' : sc === 'sessions' ? '对话' : '文档');
+      const meta = data && data.ok
+        ? `命中 ${items.length} 条 · ${data.elapsed_ms ?? 0} ms · 0 Token`
+        : (data && data.ok === false
+          ? (data.error || '本地索引检索失败')
+          : (state.localSearchLoading ? '本地索引检索中…' : '本地全文索引 · 0 Token'));
+      const bodyHtml = (state.localSearchLoading || !data) && !items.length
+        ? '<div class="dsh-local-empty">正在检索工作区文档、记忆与历史记录…</div>'
+        : (data && data.ok === false
+          ? `<div class="dsh-local-empty">${esc(data.error || '本地索引检索失败，请稍后重试。')}</div>`
+          : (items.length === 0
+            ? '<div class="dsh-local-empty">本地全文索引无命中，可切换范围或点「刷新」。</div>'
+            : `<div class="dsh-local-list">${items.map((it) => `
+              <button type="button" class="dsh-local-hit" data-action="local-search-open"
+                data-scope="${esc(it.scope)}"
+                data-record-kind="${esc(it.record_kind || '')}"
+                data-record-id="${esc(it.record_id || '')}"
+                data-abs-path="${esc(it.abs_path || '')}"
+                data-title="${esc(it.title || '')}"
+                data-snippet="${esc(it.snippet || '')}">
+                <div class="dsh-local-hit-top">
+                  <span class="dsh-local-hit-title">${esc(it.title)}</span>
+                  <span class="dsh-local-hit-tags">
+                    ${it.readonly ? '<span class="dsh-local-badge">只读</span>' : ''}
+                    <span class="dsh-local-badge">${scopeLbl(it.scope)}</span>
+                  </span>
+                </div>
+                <div class="dsh-local-hit-snip">${renderLocalHighlightText(it.snippet, it.highlights)}</div>
+                <div class="dsh-local-hit-path">${esc(it.rel_path)}${it.line_no ? ` · L${it.line_no}` : ''}</div>
+              </button>
+            `).join('')}</div>`
+          )
+        );
+      return `
+        <div class="dsh-local-search">
+          <div class="dsh-local-head">
+            <div class="dsh-local-title-wrap">
+              <span class="dsh-local-title">本地全文索引</span>
+              <span class="dsh-local-meta">${esc(meta)}</span>
+            </div>
+            <button type="button" class="dsh-btn xs soft" data-action="local-search-reindex">刷新</button>
+          </div>
+          <div class="dsh-local-scopes">
+            ${['all', 'sessions', 'docs', 'memory'].map((sc) => `
+              <button type="button" class="dsh-tab${state.localSearchScope === sc ? ' active' : ''}" data-action="local-search-scope" data-scope="${sc}">${scopeMap[sc]}</button>
+            `).join('')}
+          </div>
+          ${bodyHtml}
+        </div>
+      `;
+    }
+
+    async function runDshLocalSearchNow() {
+      if (state.localSearchTimer) {
+        clearTimeout(state.localSearchTimer);
+        state.localSearchTimer = null;
+      }
+      const q = state.sessionQuery.trim();
+      const seq = ++state.localSearchSeq;
+      if (!q) {
+        state.localSearchLoading = false;
+        state.localSearchData = null;
+        patchSessionList();
+        return;
+      }
+      state.localSearchLoading = true;
+      patchSessionList();
+      const res = await rpc('local_search', {
+        q,
+        scope: state.localSearchScope,
+        limit: 15,
+      }).catch(() => ({ ok: false, items: [] }));
+      if (seq !== state.localSearchSeq) return;
+      state.localSearchLoading = false;
+      state.localSearchData = res && res.ok
+        ? res
+        : { ok: false, items: [], error: (res && res.error) || '本地索引检索失败' };
+      patchSessionList();
+    }
+
+    function scheduleDshLocalSearch() {
+      if (state.localSearchTimer) clearTimeout(state.localSearchTimer);
+      if (!state.sessionQuery.trim()) {
+        runDshLocalSearchNow();
+        return;
+      }
+      state.localSearchTimer = setTimeout(() => {
+        state.localSearchTimer = null;
+        runDshLocalSearchNow();
+      }, 220);
+    }
+
     function patchSessionList() {
       const listEl = root.querySelector('[data-scroll-key="left"]');
       if (!listEl) return;
       const prevScroll = listEl.scrollTop;
-      window.HarnessUI.renderInto(listEl, renderSessionCardsHtml());
+      window.HarnessUI.renderInto(listEl, renderSessionCardsHtml() + renderLocalSearchSectionHtml());
       listEl.scrollTop = prevScroll;
       bindSessionCardLongPress();
     }
@@ -2975,6 +3118,47 @@
           render();
           return;
         }
+        if (action === 'local-search-scope') {
+          state.localSearchScope = target.dataset.scope || 'all';
+          if (state.sessionQuery.trim()) await runDshLocalSearchNow();
+          else patchSessionList();
+          return;
+        }
+        if (action === 'local-search-reindex') {
+          if (state.localSearchReindexing) return;
+          state.localSearchReindexing = true;
+          showToast('正在增量刷新本地索引…');
+          try {
+            const res = await rpc('local_search_reindex', {}).catch(() => ({ ok: false }));
+            if (res && res.ok) {
+              const st = res.stats || {};
+              showToast(`索引已刷新：共 ${st.total_count ?? 0} 条（${res.elapsed_ms ?? 0} ms）`);
+              if (state.sessionQuery.trim()) await runDshLocalSearchNow();
+            } else {
+              showToast((res && res.error) || '刷新索引失败');
+            }
+          } finally {
+            state.localSearchReindexing = false;
+          }
+          return;
+        }
+        if (action === 'local-search-open') {
+          const absPath = target.dataset.absPath || '';
+          const recKind = target.dataset.recordKind || '';
+          const recId = target.dataset.recordId || '';
+          const title = target.dataset.title || '';
+          const snippet = target.dataset.snippet || '';
+          if (absPath) {
+            const res = await rpc('reveal_file', { path: absPath }).catch(() => ({ ok: false }));
+            if (res && res.ok) showToast(`已定位原文件：${title}`);
+            else showToast((res && res.error) || '无法定位原文件');
+          } else if (recKind === 'session' && recId) {
+            await openSessionDetail(recId, { title, snippet });
+          } else {
+            showToast(`${title}：${snippet.slice(0, 80)}`);
+          }
+          return;
+        }
         if (action === 'digest-archive-batch') {
           if (state.archivingDigested) return;
           const toArchive = state.lastDigestedIds.filter((nid) => state.notes.some((n) => n.id === nid && n.status === 'active'));
@@ -3004,11 +3188,13 @@
           composing = false;
           state.sessionQuery = e.target.value;
           patchSessionList();
+          scheduleDshLocalSearch();
         });
         sSearch.oninput = (e) => {
           if (composing || e.isComposing) return;
           state.sessionQuery = e.target.value;
           patchSessionList();
+          scheduleDshLocalSearch();
         };
       }
       const nSearch = root.querySelector('[data-input="note-search"]');
@@ -3293,6 +3479,10 @@
         state.open = false;
         if (unsubThemeBus) { try { unsubThemeBus(); } catch {} unsubThemeBus = null; }
         clearTimeout(sseDebounceTimer);
+        if (state.localSearchTimer) {
+          clearTimeout(state.localSearchTimer);
+          state.localSearchTimer = null;
+        }
         window.removeEventListener('mind-pack:counts', onPackCounts);
         window.removeEventListener('focus', autoRefreshOnResume);
         document.removeEventListener('visibilitychange', onVisibilityChange);

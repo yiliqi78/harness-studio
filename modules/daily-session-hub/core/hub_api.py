@@ -24,6 +24,7 @@ import hub_store
 _SHARED_RUNTIME_DIR = Path(__file__).resolve().parents[3] / "shared" / "runtime"
 if str(_SHARED_RUNTIME_DIR) not in sys.path:
     sys.path.insert(0, str(_SHARED_RUNTIME_DIR))
+import local_index
 import theme_store
 
 
@@ -235,6 +236,20 @@ def make_handler(token: str, sandbox: bool = False):
                 self._send_json(res)
                 return
 
+            if path == "/api/search":
+                q_str = (qs.get("q") or [""])[0]
+                scope = (qs.get("scope") or ["all"])[0]
+                limit_raw = (qs.get("limit") or ["20"])[0]
+                try:
+                    ws_root = (hub_store.load_config().get("profile") or {}).get("workspace_root") or None
+                    idx = local_index.LocalSearchIndex(ws_root, hub_db=hub_store.db_path())
+                    res = idx.search(q_str, scope=scope, limit=limit_raw)
+                except Exception as exc:
+                    self._send_json({"ok": False, "error": f"本地索引异常：{type(exc).__name__}"}, 500)
+                    return
+                self._send_json(res, 200 if res.get("ok") else 400)
+                return
+
             if path == "/api/events":
                 self.send_response(HTTPStatus.OK)
                 self.send_header("Content-Type", "text/event-stream; charset=utf-8")
@@ -415,6 +430,17 @@ def make_handler(token: str, sandbox: bool = False):
                 self._send_json({"ok": True, "meta": meta})
                 return
 
+            if path == "/api/search/reindex":
+                try:
+                    ws_root = (hub_store.load_config().get("profile") or {}).get("workspace_root") or None
+                    idx = local_index.LocalSearchIndex(ws_root, hub_db=hub_store.db_path())
+                    res = idx.sync(force=True)
+                except Exception as exc:
+                    self._send_json({"ok": False, "error": f"本地索引异常：{type(exc).__name__}"}, 500)
+                    return
+                self._send_json(res, 200 if res.get("ok") else 400)
+                return
+
             if path == "/api/reveal-file":
                 raw_path = str(body.get("path") or "").strip()
                 if not raw_path or "\x00" in raw_path or not os.path.isabs(raw_path):
@@ -425,11 +451,16 @@ def make_handler(token: str, sandbox: bool = False):
                     self._send_json({"ok": False, "error": "文件不存在"}, 404)
                     return
                 is_dir = os.path.isdir(real_path)
-                cmd = ["open", real_path] if is_dir else ["open", "-R", real_path]
+                if sys.platform == "darwin":
+                    cmd = ["open", real_path] if is_dir else ["open", "-R", real_path]
+                elif sys.platform == "win32":
+                    cmd = ["explorer", real_path] if is_dir else ["explorer", f"/select,{real_path}"]
+                else:
+                    cmd = ["xdg-open", real_path if is_dir else os.path.dirname(real_path)]
                 try:
                     subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
                 except OSError as e:
-                    self._send_json({"ok": False, "error": f"打开 Finder 失败：{e}"}, 500)
+                    self._send_json({"ok": False, "error": f"打开文件管理器失败：{e}"}, 500)
                     return
                 self._send_json({"ok": True, "path": real_path, "is_dir": is_dir})
                 return

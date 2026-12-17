@@ -499,7 +499,7 @@
   background: transparent;
   flex: none;
 }
-.rm-doc-bar-l { display: flex; align-items: center; gap: var(--s-3); min-width: 0; overflow: hidden; }
+.rm-doc-bar-l { display: flex; align-items: center; flex-wrap: wrap; gap: var(--s-2) var(--s-3); min-width: 0; }
 .rm-doc-name {
   display: inline-flex;
   align-items: center;
@@ -767,7 +767,7 @@
   position: absolute;
   bottom: var(--s-5);
   right: var(--s-5);
-  z-index: 30;
+  z-index: 95;
   padding: var(--s-3) var(--s-5);
   border-radius: var(--r-pill);
   background: color-mix(in srgb, var(--ink) 94%, transparent);
@@ -1913,4 +1913,89 @@
   gap: 8px;
   font-size: var(--fs-xs);
   color: var(--ink);
+}
+
+/* ── 0 Token 记忆健康诊断与保存前逐行 Diff 弹窗 ── */
+.rm-mh-panel {
+  flex: none;
+  max-height: 220px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-2);
+  padding: var(--s-3) var(--s-4);
+  background: var(--fill-1);
+  box-shadow: inset 0 -1px 0 var(--line);
+}
+.rm-mh-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s-2);
+  font-size: var(--fs-xs);
+  color: var(--ink-3);
+}
+.rm-mh-item {
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+  flex-wrap: wrap;
+}
+.rm-mh-txt {
+  font-size: var(--fs-xs);
+  color: var(--ink-2);
+  min-width: 0;
+  word-break: break-word;
+}
+.rm-diff-scrim {
+  z-index: 85;
+}
+.rm-diff-dialog {
+  width: min(680px, calc(100% - 32px));
+}
+.rm-diff-head-copy {
+  flex: 1;
+  min-width: 0;
+}
+.rm-diff-box {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-1);
+  padding: var(--s-3);
+  border-radius: var(--r-block);
+  background: var(--fill-1);
+  font-family: var(--mono);
+  font-size: var(--fs-xs);
+  line-height: 1.55;
+  max-height: 280px;
+  overflow: auto;
+}
+.rm-diff-line {
+  display: flex;
+  gap: var(--s-2);
+  padding: 0 var(--s-2);
+  border-radius: var(--r-xs);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.rm-diff-sign {
+  user-select: none;
+  flex: none;
+  width: 10px;
+}
+.rm-diff-hunk {
+  color: var(--info-text);
+  font-weight: 600;
+}
+.rm-diff-add {
+  background: var(--success-soft);
+  color: var(--success-text);
+}
+.rm-diff-del {
+  background: var(--danger-soft);
+  color: var(--danger-text);
+  text-decoration: line-through;
+}
+.rm-diff-ctx {
+  color: var(--ink-3);
 }

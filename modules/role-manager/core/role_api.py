@@ -299,6 +299,14 @@ class RoleHandler(BaseHTTPRequestHandler):
                 res = role_store.build_role_context_prompt(parts[0])
                 self._send_json(200 if res.get("ok") else 404, res)
                 return
+            if len(parts) == 2 and parts[1] == "memory-health":
+                res = role_store.get_role_memory_health(parts[0])
+                status_code = (
+                    200 if res.get("ok")
+                    else (404 if res.get("not_found") else (403 if res.get("readonly") else 400))
+                )
+                self._send_json(status_code, res)
+                return
 
         self._send_json(404, {"ok": False, "error": f"Unknown endpoint: {path}"})
 
@@ -473,6 +481,17 @@ class RoleHandler(BaseHTTPRequestHandler):
         if path.startswith("/api/roles/"):
             rest = path[len("/api/roles/"):]
             parts = [unquote(p) for p in rest.split("/") if p]
+            if len(parts) == 3 and parts[1] == "file" and parts[2] == "diff":
+                res = role_store.preview_role_file_diff(
+                    parts[0],
+                    str(body.get("path") or ""),
+                    body.get("content"),
+                )
+                status_code = 200 if res.get("ok") else (
+                    403 if res.get("readonly") else (404 if res.get("not_found") else 400)
+                )
+                self._send_json(status_code, res)
+                return
             if len(parts) == 2 and parts[1] == "init-module":
                 res = role_store.init_role_module(parts[0], str(body.get("module") or ""))
                 if res.get("ok"):
@@ -562,9 +581,12 @@ class RoleHandler(BaseHTTPRequestHandler):
                 )
                 if res.get("ok"):
                     _notify_counts()
-                status_code = 200 if res.get("ok") else (409 if res.get("conflict") else 400)
-                if res.get("readonly"):
-                    status_code = 403
+                status_code = (
+                    200 if res.get("ok")
+                    else (404 if res.get("not_found")
+                          else (403 if res.get("readonly")
+                                else (409 if res.get("conflict") else 400)))
+                )
                 self._send_json(status_code, res)
                 return
 
