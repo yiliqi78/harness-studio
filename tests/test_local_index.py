@@ -482,11 +482,11 @@ class TestLocalSearchIndex(unittest.TestCase):
 
     def test_incremental_sync_update_and_delete(self) -> None:
         idx = self._make_index(with_dbs=False)
-        first = idx.sync(force=True)
-        self.assertGreater(first["upserted"], 0)
-
-        skipped = idx.sync(force=False, max_age_sec=60.0)
-        self.assertTrue(skipped["skipped"])
+        for _ in range(10):
+            first = idx.sync(force=True)
+            self.assertGreater(first["upserted"], 0)
+            skipped = idx.sync(force=False, max_age_sec=60.0)
+            self.assertTrue(skipped["skipped"])
 
         noop = idx.sync(force=False, max_age_sec=0.0)
         self.assertFalse(noop["skipped"])

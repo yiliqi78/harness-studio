@@ -821,10 +821,10 @@ class LocalSearchIndex:
     def sync(self, *, force: bool = False, max_age_sec: float = DEFAULT_FRESH_SECONDS) -> dict[str, Any]:
         """Incrementally sync workspace files and hub.db/pack.db records into local-index.db."""
         t0 = time.perf_counter()
-        now = time.time()
 
         with self._connect() as conn:
             last_ts = self._last_sync_ts(conn)
+            now = time.time()
             if not force and last_ts > 0 and 0 <= (now - last_ts) < max_age_sec:
                 return {
                     "ok": True,
@@ -959,7 +959,7 @@ class LocalSearchIndex:
                 if not partial:
                     conn.execute(
                         "INSERT OR REPLACE INTO index_meta(key, value) VALUES(?, ?)",
-                        (f"last_sync:{self.workspace_key}", f"{time.time():.3f}"),
+                        (f"last_sync:{self.workspace_key}", str(time.time())),
                     )
                 conn.execute("COMMIT")
                 stats = self._collect_stats(conn)
