@@ -689,6 +689,59 @@ class TestMemoryHealthAndDiff(unittest.TestCase):
             self.assertEqual(nres["mtime_ns"], 0)
             self.assertFalse(new_p.exists())
 
+            # CRLF file with normalize_eol=True compares logically without false full-file diffs
+            crlf_p = Path(tmp) / "CRLF.md"
+            crlf_p.write_bytes(b"# Title\r\n- line 1\r\n- line 2\r\n")
+            no_chg = local_index.preview_file_diff(crlf_p, "# Title\n- line 1\n- line 2\n", normalize_eol=True)
+            self.assertTrue(no_chg["ok"])
+            self.assertFalse(no_chg["changed"])
+            one_add = local_index.preview_file_diff(
+                crlf_p, "# Title\n- line 1\n- line 2\n- line 3\n", normalize_eol=True
+            )
+            self.assertTrue(one_add["ok"])
+            self.assertTrue(one_add["changed"])
+            self.assertEqual(one_add["added"], 1)
+            self.assertEqual(one_add["removed"], 0)
+
+            # Binary NUL byte past 8 KiB must still be rejected
+            nul_tail = Path(tmp) / "nul_tail.md"
+            nul_tail.write_bytes((b"a" * 9000) + b"\x00tail")
+            nt_res = local_index.preview_file_diff(nul_tail, "clean\n")
+            self.assertFalse(nt_res["ok"])
+
+    def test_corrupt_cache_self_healing_and_non_utf8_paths(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            ws = root / "ws"
+            ws.mkdir()
+            cache = root / "cache"
+            cache.mkdir()
+            (ws / "guide.md").write_text("# 指南\n- 自愈测试关键字：PHOENIX_CACHE_OK\n", encoding="utf-8")
+
+            # 1. Corrupt non-SQLite header in local-index.db -> auto-rebuilt on init/search
+            db_file = cache / "local-index.db"
+            db_file.write_bytes(b"NOT_A_VALID_SQLITE_HEADER_1234567890" * 10)
+            idx = local_index.LocalSearchIndex(ws, cache_dir=cache)
+            res = idx.search("PHOENIX_CACHE_OK")
+            self.assertTrue(res["ok"])
+            self.assertEqual(len(res["items"]), 1)
+
+            # 2. Corrupt file mid-lifecycle after __init__ -> search/sync self-heals
+            db_file.write_bytes(b"\xff\xfeCORRUPTED_MID_SESSION" * 100)
+            res2 = idx.search("PHOENIX_CACHE_OK", auto_sync=True)
+            self.assertTrue(res2["ok"])
+            self.assertEqual(len(res2["items"]), 1)
+
+            # 3. Non-UTF-8 (surrogateescape) path filtered out cleanly in _iter_workspace_files
+            from unittest import mock
+
+            fake_walk = [
+                (str(ws), ["bad\udcffdir"], ["guide.md", "bad\udcff.md"]),
+            ]
+            with mock.patch("os.walk", return_value=fake_walk):
+                yielded = list(local_index._iter_workspace_files(ws))
+            self.assertEqual([p.name for p in yielded], ["guide.md"])
+
 
 if __name__ == "__main__":
     unittest.main()

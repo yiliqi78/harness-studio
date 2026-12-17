@@ -257,7 +257,7 @@ def _read_regular_file_readonly(
             "size_bytes": len(raw),
             "error": f"文件超过最大限制（{max_bytes // 1024} KB）",
         }
-    if b"\x00" in raw[:8192]:
+    if b"\x00" in raw:
         return {"status": "binary", "error": "文件包含二进制数据"}
 
     encoding = "utf-8-sig" if strip_bom else "utf-8"
@@ -311,19 +311,29 @@ def _classify_workspace_file(ws_root: Path, file_path: Path) -> tuple[str, str |
     return "docs", None, False, rel_posix
 
 
+def _is_corrupt_sqlite_error(exc: BaseException) -> bool:
+    if not isinstance(exc, sqlite3.DatabaseError):
+        return False
+    msg = str(exc).lower()
+    return any(tok in msg for tok in ("file is not a database", "malformed", "not a database", "corrupt"))
+
+
 def _iter_workspace_files(ws_root: Path) -> Iterator[Path]:
     """Yield regular text files strictly inside ws_root without following any symlinks."""
     if not ws_root.is_dir():
         return
     resolved_root = ws_root.resolve()
     for dirpath, dirnames, filenames in os.walk(ws_root, topdown=True, followlinks=False):
+        if _utf8_byte_len(dirpath) is None:
+            dirnames[:] = []
+            continue
         dirnames[:] = sorted(
             d for d in dirnames
-            if d not in SKIP_SCAN_DIRS and not d.startswith(".")
+            if d not in SKIP_SCAN_DIRS and not d.startswith(".") and _utf8_byte_len(d) is not None
         )
         base = Path(dirpath)
         for fname in sorted(filenames):
-            if fname.startswith("."):
+            if fname.startswith(".") or _utf8_byte_len(fname) is None:
                 continue
             fpath = base / fname
             if fpath.suffix.lower() not in ALLOWED_TEXT_EXTS:
@@ -334,6 +344,8 @@ def _iter_workspace_files(ws_root: Path) -> Iterator[Path]:
                     continue
                 resolved = fpath.resolve(strict=True)
             except (OSError, RuntimeError):
+                continue
+            if _utf8_byte_len(os.fspath(fpath)) is None or _utf8_byte_len(os.fspath(resolved)) is None:
                 continue
             if not resolved.is_relative_to(resolved_root):
                 continue
@@ -667,7 +679,19 @@ class LocalSearchIndex:
         finally:
             conn.close()
 
-    def _init_schema(self) -> str:
+    def _unlink_cache_files(self) -> None:
+        for suffix in ("", "-wal", "-shm"):
+            p = Path(f"{self.db_file}{suffix}")
+            try:
+                p.unlink(missing_ok=True)
+            except OSError:
+                pass
+
+    def _reset_corrupt_cache(self) -> None:
+        self._unlink_cache_files()
+        self.fts_mode = self._init_schema(_allow_reset=False)
+
+    def _init_schema(self, *, _allow_reset: bool = True) -> str:
         # Fast lock-free read check when DB already matches current schema & FTS mode
         try:
             if self.db_file.stat().st_size > 0:
@@ -688,79 +712,85 @@ class LocalSearchIndex:
         except (OSError, sqlite3.Error):
             pass
 
-        with self._connect() as conn:
-            try:
-                conn.execute("PRAGMA journal_mode=WAL")
-            except sqlite3.OperationalError:
-                pass
-            conn.execute("BEGIN IMMEDIATE")
-            try:
-                conn.execute(
-                    """CREATE TABLE IF NOT EXISTS index_meta (
-                        key TEXT PRIMARY KEY,
-                        value TEXT NOT NULL
-                    )"""
-                )
-                row_ver = conn.execute(
-                    "SELECT value FROM index_meta WHERE key='schema_version'"
-                ).fetchone()
-                row_mode = conn.execute(
-                    "SELECT value FROM index_meta WHERE key='fts_mode'"
-                ).fetchone()
+        try:
+            with self._connect() as conn:
+                try:
+                    conn.execute("PRAGMA journal_mode=WAL")
+                except sqlite3.OperationalError:
+                    pass
+                conn.execute("BEGIN IMMEDIATE")
+                try:
+                    conn.execute(
+                        """CREATE TABLE IF NOT EXISTS index_meta (
+                            key TEXT PRIMARY KEY,
+                            value TEXT NOT NULL
+                        )"""
+                    )
+                    row_ver = conn.execute(
+                        "SELECT value FROM index_meta WHERE key='schema_version'"
+                    ).fetchone()
+                    row_mode = conn.execute(
+                        "SELECT value FROM index_meta WHERE key='fts_mode'"
+                    ).fetchone()
 
-                need_rebuild = (
-                    row_ver is None
-                    or row_ver["value"] != str(SCHEMA_VERSION)
-                    or row_mode is None
-                    or row_mode["value"] not in VALID_FTS_MODES
-                    or (self._force_fts_mode is not None and row_mode["value"] != self._force_fts_mode)
-                )
-                if need_rebuild:
-                    conn.execute("DROP TRIGGER IF EXISTS docs_ai")
-                    conn.execute("DROP TRIGGER IF EXISTS docs_ad")
-                    conn.execute("DROP TRIGGER IF EXISTS docs_au")
-                    conn.execute("DROP TABLE IF EXISTS docs_fts")
-                    conn.execute("DROP TABLE IF EXISTS docs")
-                    conn.execute("DELETE FROM index_meta WHERE key LIKE 'last_sync:%'")
+                    need_rebuild = (
+                        row_ver is None
+                        or row_ver["value"] != str(SCHEMA_VERSION)
+                        or row_mode is None
+                        or row_mode["value"] not in VALID_FTS_MODES
+                        or (self._force_fts_mode is not None and row_mode["value"] != self._force_fts_mode)
+                    )
+                    if need_rebuild:
+                        conn.execute("DROP TRIGGER IF EXISTS docs_ai")
+                        conn.execute("DROP TRIGGER IF EXISTS docs_ad")
+                        conn.execute("DROP TRIGGER IF EXISTS docs_au")
+                        conn.execute("DROP TABLE IF EXISTS docs_fts")
+                        conn.execute("DROP TABLE IF EXISTS docs")
+                        conn.execute("DELETE FROM index_meta WHERE key LIKE 'last_sync:%'")
 
-                conn.execute(
-                    """CREATE TABLE IF NOT EXISTS docs (
-                        rowid INTEGER PRIMARY KEY AUTOINCREMENT,
-                        workspace_key TEXT NOT NULL,
-                        doc_key TEXT NOT NULL,
-                        scope TEXT NOT NULL,
-                        title TEXT NOT NULL,
-                        body TEXT NOT NULL,
-                        rel_path TEXT NOT NULL,
-                        abs_path TEXT,
-                        role_id TEXT,
-                        record_kind TEXT NOT NULL,
-                        record_id TEXT NOT NULL,
-                        mtime_ns INTEGER NOT NULL DEFAULT 0,
-                        size INTEGER NOT NULL DEFAULT 0,
-                        content_hash TEXT NOT NULL DEFAULT '',
-                        readonly INTEGER NOT NULL DEFAULT 0,
-                        UNIQUE(workspace_key, doc_key)
-                    )"""
-                )
-                conn.execute(
-                    "CREATE INDEX IF NOT EXISTS idx_docs_ws_scope ON docs(workspace_key, scope)"
-                )
+                    conn.execute(
+                        """CREATE TABLE IF NOT EXISTS docs (
+                            rowid INTEGER PRIMARY KEY AUTOINCREMENT,
+                            workspace_key TEXT NOT NULL,
+                            doc_key TEXT NOT NULL,
+                            scope TEXT NOT NULL,
+                            title TEXT NOT NULL,
+                            body TEXT NOT NULL,
+                            rel_path TEXT NOT NULL,
+                            abs_path TEXT,
+                            role_id TEXT,
+                            record_kind TEXT NOT NULL,
+                            record_id TEXT NOT NULL,
+                            mtime_ns INTEGER NOT NULL DEFAULT 0,
+                            size INTEGER NOT NULL DEFAULT 0,
+                            content_hash TEXT NOT NULL DEFAULT '',
+                            readonly INTEGER NOT NULL DEFAULT 0,
+                            UNIQUE(workspace_key, doc_key)
+                        )"""
+                    )
+                    conn.execute(
+                        "CREATE INDEX IF NOT EXISTS idx_docs_ws_scope ON docs(workspace_key, scope)"
+                    )
 
-                fts_mode = row_mode["value"] if (row_mode and not need_rebuild) else self._setup_fts(conn)
-                conn.execute(
-                    "INSERT OR REPLACE INTO index_meta(key, value) VALUES('schema_version', ?)",
-                    (str(SCHEMA_VERSION),),
-                )
-                conn.execute(
-                    "INSERT OR REPLACE INTO index_meta(key, value) VALUES('fts_mode', ?)",
-                    (fts_mode,),
-                )
-                conn.execute("COMMIT")
-            except Exception:
-                if conn.in_transaction:
-                    conn.execute("ROLLBACK")
-                raise
+                    fts_mode = row_mode["value"] if (row_mode and not need_rebuild) else self._setup_fts(conn)
+                    conn.execute(
+                        "INSERT OR REPLACE INTO index_meta(key, value) VALUES('schema_version', ?)",
+                        (str(SCHEMA_VERSION),),
+                    )
+                    conn.execute(
+                        "INSERT OR REPLACE INTO index_meta(key, value) VALUES('fts_mode', ?)",
+                        (fts_mode,),
+                    )
+                    conn.execute("COMMIT")
+                except Exception:
+                    if conn.in_transaction:
+                        conn.execute("ROLLBACK")
+                    raise
+        except sqlite3.DatabaseError as exc:
+            if _allow_reset and _is_corrupt_sqlite_error(exc):
+                self._unlink_cache_files()
+                return self._init_schema(_allow_reset=False)
+            raise
         try:
             self.db_file.chmod(0o600)
         except OSError:
@@ -818,8 +848,23 @@ class LocalSearchIndex:
         except ValueError:
             return 0.0
 
-    def sync(self, *, force: bool = False, max_age_sec: float = DEFAULT_FRESH_SECONDS) -> dict[str, Any]:
+    def sync(
+        self,
+        *,
+        force: bool = False,
+        max_age_sec: float = DEFAULT_FRESH_SECONDS,
+        _allow_reset: bool = True,
+    ) -> dict[str, Any]:
         """Incrementally sync workspace files and hub.db/pack.db records into local-index.db."""
+        try:
+            return self._sync_once(force=force, max_age_sec=max_age_sec)
+        except sqlite3.DatabaseError as exc:
+            if _allow_reset and _is_corrupt_sqlite_error(exc):
+                self._reset_corrupt_cache()
+                return self.sync(force=True, max_age_sec=0.0, _allow_reset=False)
+            raise
+
+    def _sync_once(self, *, force: bool = False, max_age_sec: float = DEFAULT_FRESH_SECONDS) -> dict[str, Any]:
         t0 = time.perf_counter()
 
         with self._connect() as conn:
@@ -998,9 +1043,15 @@ class LocalSearchIndex:
             "last_sync_ts": self._last_sync_ts(conn),
         }
 
-    def stats(self) -> dict[str, Any]:
-        with self._connect() as conn:
-            return self._collect_stats(conn)
+    def stats(self, *, _allow_reset: bool = True) -> dict[str, Any]:
+        try:
+            with self._connect() as conn:
+                return self._collect_stats(conn)
+        except sqlite3.DatabaseError as exc:
+            if _allow_reset and _is_corrupt_sqlite_error(exc):
+                self._reset_corrupt_cache()
+                return self.stats(_allow_reset=False)
+            raise
 
     def search(
         self,
@@ -1010,6 +1061,7 @@ class LocalSearchIndex:
         limit: Any = 20,
         auto_sync: bool = True,
         max_age_sec: float = DEFAULT_FRESH_SECONDS,
+        _allow_reset: bool = True,
     ) -> dict[str, Any]:
         """Execute 0-Token local full-text search across workspace docs, role memory, and sessions."""
         if scope not in VALID_SCOPES:
@@ -1061,69 +1113,86 @@ class LocalSearchIndex:
 
         use_trigram_fts = self.fts_mode == "trigram" and all(len(t) >= 3 for t in terms)
 
-        with self._connect() as conn:
-            index_stats = self._collect_stats(conn)
-            rows: list[sqlite3.Row] = []
-            engine = "like_fallback"
+        try:
+            with self._connect() as conn:
+                index_stats = self._collect_stats(conn)
+                rows: list[sqlite3.Row] = []
+                engine = "like_fallback"
 
-            if use_trigram_fts:
-                fts_query = " AND ".join(_escape_fts_phrase(t) for t in terms)
-                sql = """
-                    SELECT d.scope, d.title, d.body, d.rel_path, d.abs_path,
-                           d.role_id, d.record_kind, d.record_id, d.mtime_ns, d.readonly
-                    FROM docs_fts
-                    JOIN docs d ON d.rowid = docs_fts.rowid
-                    WHERE docs_fts MATCH ? AND d.workspace_key = ?
-                """
-                params: list[Any] = [fts_query, self.workspace_key]
-                if scope != "all":
-                    sql += " AND d.scope = ?"
-                    params.append(scope)
-                sql += " ORDER BY bm25(docs_fts, 4.0, 1.0), d.mtime_ns DESC LIMIT ?"
-                params.append(clamped_limit)
-                try:
-                    rows = conn.execute(sql, params).fetchall()
-                    engine = "fts5_trigram"
-                except sqlite3.OperationalError:
-                    rows = []
-                    engine = "like_fallback"
+                if use_trigram_fts:
+                    fts_query = " AND ".join(_escape_fts_phrase(t) for t in terms)
+                    sql = """
+                        SELECT d.scope, d.title, d.body, d.rel_path, d.abs_path,
+                               d.role_id, d.record_kind, d.record_id, d.mtime_ns, d.readonly
+                        FROM docs_fts
+                        JOIN docs d ON d.rowid = docs_fts.rowid
+                        WHERE docs_fts MATCH ? AND d.workspace_key = ?
+                    """
+                    params: list[Any] = [fts_query, self.workspace_key]
+                    if scope != "all":
+                        sql += " AND d.scope = ?"
+                        params.append(scope)
+                    sql += " ORDER BY bm25(docs_fts, 4.0, 1.0), d.mtime_ns DESC LIMIT ?"
+                    params.append(clamped_limit)
+                    try:
+                        rows = conn.execute(sql, params).fetchall()
+                        engine = "fts5_trigram"
+                    except sqlite3.OperationalError as exc:
+                        if _is_corrupt_sqlite_error(exc):
+                            raise
+                        rows = []
+                        engine = "like_fallback"
 
-            if engine == "like_fallback":
-                conn.create_function(
-                    "uni_lower",
-                    1,
-                    lambda s: s.lower() if isinstance(s, str) else "",
-                    deterministic=True,
+                if engine == "like_fallback":
+                    conn.create_function(
+                        "uni_lower",
+                        1,
+                        lambda s: s.lower() if isinstance(s, str) else "",
+                        deterministic=True,
+                    )
+                    clauses = ["workspace_key = ?"]
+                    params = [self.workspace_key]
+                    if scope != "all":
+                        clauses.append("scope = ?")
+                        params.append(scope)
+                    for term in terms:
+                        clauses.append("(uni_lower(title) LIKE ? ESCAPE '\\' OR uni_lower(body) LIKE ? ESCAPE '\\')")
+                        pat = f"%{_escape_like(term.lower())}%"
+                        params.extend([pat, pat])
+                    first_pat = f"%{_escape_like(terms[0].lower())}%"
+                    candidate_limit = max(clamped_limit * 5, 100)
+                    sql = (
+                        "SELECT scope, title, body, rel_path, abs_path, role_id, "
+                        "record_kind, record_id, mtime_ns, readonly "
+                        f"FROM docs WHERE {' AND '.join(clauses)} "
+                        "ORDER BY (CASE WHEN uni_lower(title) LIKE ? ESCAPE '\\' THEN 0 ELSE 1 END), "
+                        "mtime_ns DESC LIMIT ?"
+                    )
+                    params.extend([first_pat, candidate_limit])
+                    candidates = conn.execute(sql, params).fetchall()
+
+                    def _rank(r: sqlite3.Row) -> tuple[int, int, int]:
+                        t_low = str(r["title"]).lower()
+                        b_low = str(r["body"]).lower()
+                        title_hits = sum(1 for term in terms if term.lower() in t_low)
+                        body_hits = sum(b_low.count(term.lower()) for term in terms)
+                        return (title_hits, min(body_hits, 20), int(r["mtime_ns"] or 0))
+
+                    rows = sorted(candidates, key=_rank, reverse=True)[:clamped_limit]
+        except sqlite3.DatabaseError as exc:
+            if _allow_reset and _is_corrupt_sqlite_error(exc):
+                self._reset_corrupt_cache()
+                if auto_sync:
+                    self.sync(force=True, max_age_sec=0.0, _allow_reset=False)
+                return self.search(
+                    query,
+                    scope=scope,
+                    limit=limit,
+                    auto_sync=False,
+                    max_age_sec=max_age_sec,
+                    _allow_reset=False,
                 )
-                clauses = ["workspace_key = ?"]
-                params = [self.workspace_key]
-                if scope != "all":
-                    clauses.append("scope = ?")
-                    params.append(scope)
-                for term in terms:
-                    clauses.append("(uni_lower(title) LIKE ? ESCAPE '\\' OR uni_lower(body) LIKE ? ESCAPE '\\')")
-                    pat = f"%{_escape_like(term.lower())}%"
-                    params.extend([pat, pat])
-                first_pat = f"%{_escape_like(terms[0].lower())}%"
-                candidate_limit = max(clamped_limit * 5, 100)
-                sql = (
-                    "SELECT scope, title, body, rel_path, abs_path, role_id, "
-                    "record_kind, record_id, mtime_ns, readonly "
-                    f"FROM docs WHERE {' AND '.join(clauses)} "
-                    "ORDER BY (CASE WHEN uni_lower(title) LIKE ? ESCAPE '\\' THEN 0 ELSE 1 END), "
-                    "mtime_ns DESC LIMIT ?"
-                )
-                params.extend([first_pat, candidate_limit])
-                candidates = conn.execute(sql, params).fetchall()
-
-                def _rank(r: sqlite3.Row) -> tuple[int, int, int]:
-                    t_low = str(r["title"]).lower()
-                    b_low = str(r["body"]).lower()
-                    title_hits = sum(1 for term in terms if term.lower() in t_low)
-                    body_hits = sum(b_low.count(term.lower()) for term in terms)
-                    return (title_hits, min(body_hits, 20), int(r["mtime_ns"] or 0))
-
-                rows = sorted(candidates, key=_rank, reverse=True)[:clamped_limit]
+            raise
 
         items: list[dict[str, Any]] = []
         for r in rows:
@@ -1437,6 +1506,7 @@ def preview_file_diff(
     readonly: bool = False,
     context_lines: Any = 3,
     max_bytes: int = MAX_FILE_BYTES,
+    normalize_eol: bool = False,
 ) -> dict[str, Any]:
     """Preview unified diff against a disk file and return current mtime_ns (strictly read-only)."""
     if readonly:
@@ -1477,9 +1547,15 @@ def preview_file_diff(
             out["readonly"] = True
         return out
 
+    cmp_old = old_text
+    cmp_new = new_content
+    if normalize_eol:
+        cmp_old = cmp_old.replace("\r\n", "\n").replace("\r", "\n")
+        cmp_new = cmp_new.replace("\r\n", "\n").replace("\r", "\n")
+
     res = preview_unified_diff(
-        old_text,
-        new_content,
+        cmp_old,
+        cmp_new,
         rel_path=label,
         context_lines=context_lines,
     )
