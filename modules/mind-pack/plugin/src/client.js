@@ -70,8 +70,22 @@
       if (mt === 'dark') return true;
       if (mt === 'light') return false;
     }
-    if (html.classList.contains('dark') || html.getAttribute('data-theme') === 'dark') return true;
-    if (html.classList.contains('light') || html.getAttribute('data-theme') === 'light') return false;
+    const isDarkEl = (el) => Boolean(el && (
+      el.classList.contains('dark') ||
+      el.classList.contains('dark-theme') ||
+      el.classList.contains('theme-dark') ||
+      el.classList.contains('vscode-dark') ||
+      el.getAttribute('data-theme') === 'dark'
+    ));
+    const isLightEl = (el) => Boolean(el && (
+      el.classList.contains('light') ||
+      el.classList.contains('light-theme') ||
+      el.classList.contains('theme-light') ||
+      el.classList.contains('vscode-light') ||
+      el.getAttribute('data-theme') === 'light'
+    ));
+    if (isDarkEl(b) || isDarkEl(html)) return true;
+    if (isLightEl(b) || isLightEl(html)) return false;
     return window.matchMedia?.('(prefers-color-scheme: dark)')?.matches || false;
   }
 
@@ -159,6 +173,7 @@
 
   function ensureUI() {
     if (ui && host && document.body.contains(host)) return;
+    ui?.destroy?.();
     const old = document.getElementById(HOST_ID);
     if (old) old.remove();
     host = document.createElement('div');
@@ -188,21 +203,36 @@
     }
   }
 
-  function onPointerDown(e) {
-    if (!ui || !ui.isOpen() || ui.isPinned()) return;
-    const path = typeof e.composedPath === 'function' ? e.composedPath() : [];
-    if (path.some((el) => el && el.id === HOST_ID)) return;
-    if (path.some((el) => el && el.getAttribute && (
+  let blurFrameTimer = null;
+  const outsideEvents = ['pointerdown', 'mousedown', 'click'];
+  function isProtectedPath(path) {
+    if (path.some((el) => el && el.id === HOST_ID)) return true;
+    return path.some((el) => el && el.getAttribute && (
       el.hasAttribute('data-mp-btn') ||
       el.getAttribute('data-action') === 'open-mind-pack' ||
       el.getAttribute('data-act') === 'open-mind-pack' ||
       el.getAttribute('data-action') === 'open_mind_pack'
-    ))) return;
+    ));
+  }
+  function onOutsidePress(e) {
+    if (!ui || !ui.isOpen() || ui.isPinned()) return;
+    const path = typeof e.composedPath === 'function' ? e.composedPath() : [e.target];
+    if (isProtectedPath(path)) return;
     ui.close();
+  }
+  function onWindowBlur() {
+    clearTimeout(blurFrameTimer);
+    blurFrameTimer = setTimeout(() => {
+      const active = document.activeElement;
+      if (ui && ui.isOpen() && !ui.isPinned() && document.hasFocus() && active?.matches?.('iframe, webview') && !isProtectedPath([active])) {
+        ui.close();
+      }
+    }, 0);
   }
 
   window.addEventListener('keydown', onKeyDown, true);
-  window.addEventListener('pointerdown', onPointerDown, true);
+  for (const type of outsideEvents) window.addEventListener(type, onOutsidePress, true);
+  window.addEventListener('blur', onWindowBlur);
   try {
     colorSchemeMql = window.matchMedia('(prefers-color-scheme: dark)');
     if (colorSchemeMql && typeof colorSchemeMql.addEventListener === 'function') {
@@ -282,8 +312,13 @@
       if (colorSchemeMql && typeof colorSchemeMql.removeEventListener === 'function') {
         try { colorSchemeMql.removeEventListener('change', syncSkin); } catch {}
       }
+      clearTimeout(blurFrameTimer);
+      if (ui && typeof ui.destroy === 'function') {
+        try { ui.destroy(); } catch {}
+      }
       window.removeEventListener('keydown', onKeyDown, true);
-      window.removeEventListener('pointerdown', onPointerDown, true);
+      for (const type of outsideEvents) window.removeEventListener(type, onOutsidePress, true);
+      window.removeEventListener('blur', onWindowBlur);
       if (host) host.remove();
     },
   };

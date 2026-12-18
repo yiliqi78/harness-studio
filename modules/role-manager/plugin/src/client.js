@@ -69,8 +69,23 @@
 
   function isHostDark() {
     const html = document.documentElement;
-    if (html.classList.contains('dark') || html.getAttribute('data-theme') === 'dark') return true;
-    if (html.classList.contains('light') || html.getAttribute('data-theme') === 'light') return false;
+    const body = document.body;
+    const isDarkEl = (el) => Boolean(el && (
+      el.classList.contains('dark') ||
+      el.classList.contains('dark-theme') ||
+      el.classList.contains('theme-dark') ||
+      el.classList.contains('vscode-dark') ||
+      el.getAttribute('data-theme') === 'dark'
+    ));
+    const isLightEl = (el) => Boolean(el && (
+      el.classList.contains('light') ||
+      el.classList.contains('light-theme') ||
+      el.classList.contains('theme-light') ||
+      el.classList.contains('vscode-light') ||
+      el.getAttribute('data-theme') === 'light'
+    ));
+    if (isDarkEl(body) || isDarkEl(html)) return true;
+    if (isLightEl(body) || isLightEl(html)) return false;
     return window.matchMedia?.('(prefers-color-scheme: dark)')?.matches || false;
   }
 
@@ -166,6 +181,7 @@
 
   function ensureUI() {
     if (ui && host && document.body.contains(host)) return;
+    ui?.destroy?.();
     const old = document.getElementById(HOST_ID);
     if (old) old.remove();
     host = document.createElement('div');
@@ -252,7 +268,7 @@
 
     const existing = document.querySelector(`[data-testid="${NAV_TEST_ID}"]`);
     if (existing && existing.parentElement === navContainer && existing === navBtn) {
-      // 节点已稳定挂载在侧栏容器内时不再反复搬运，避免与其他插件（如独立版 tiny-inbox）的锚点规则形成死循环跳动
+      // 节点已稳定挂载在侧栏容器内时不再反复搬运，避免与其他插件锚点规则形成死循环跳动
       return;
     }
     if (existing) existing.remove();
@@ -288,16 +304,36 @@
       else ui.close();
     }
   }
-  function onOutsidePointerDown(e) {
+  let blurFrameTimer = null;
+  const outsideEvents = ['pointerdown', 'mousedown', 'click'];
+  function isProtectedPath(path) {
+    if (navBtn && path.includes(navBtn)) return true;
+    if (host && path.includes(host)) return true;
+    return path.some((el) => {
+      if (!el || el === window || el === document) return false;
+      if (el.id === 'mind-pack-host' || el.id === 'praise-me-host') return true;
+      const pid = String(el.getAttribute?.('data-plugin') || '').toLowerCase();
+      return pid === 'mind-pack' || pid === 'praise-me';
+    });
+  }
+  function onOutsidePress(e) {
     if (!ui || !ui.isOpen()) return;
     const path = typeof e.composedPath === 'function' ? e.composedPath() : [e.target];
-    if (navBtn && path.includes(navBtn)) return;
-    if (host && path.includes(host)) return;
-    if (path.some((el) => el && (el.id === 'mind-pack-host' || el.id === 'praise-me-host'))) return;
+    if (isProtectedPath(path)) return;
     ui.close();
   }
+  function onWindowBlur() {
+    clearTimeout(blurFrameTimer);
+    blurFrameTimer = setTimeout(() => {
+      const active = document.activeElement;
+      if (ui && ui.isOpen() && document.hasFocus() && active?.matches?.('iframe, webview') && !isProtectedPath([active])) {
+        ui.close();
+      }
+    }, 0);
+  }
   window.addEventListener('keydown', onKeyDown, true);
-  window.addEventListener('pointerdown', onOutsidePointerDown, true);
+  for (const type of outsideEvents) window.addEventListener(type, onOutsidePress, true);
+  window.addEventListener('blur', onWindowBlur);
 
   skinObserver = new MutationObserver(() => {
     if (ui) ui.syncHostTheme(hostSkin());
@@ -337,8 +373,10 @@
       if (skinObserver) skinObserver.disconnect();
       colorSchemeMql?.removeEventListener?.('change', onColorSchemeChange);
       if (ui && typeof ui.destroy === 'function') ui.destroy();
+      clearTimeout(blurFrameTimer);
       window.removeEventListener('keydown', onKeyDown, true);
-      window.removeEventListener('pointerdown', onOutsidePointerDown, true);
+      for (const type of outsideEvents) window.removeEventListener(type, onOutsidePress, true);
+      window.removeEventListener('blur', onWindowBlur);
       if (navBtn) navBtn.remove();
       if (host) host.remove();
     },

@@ -24,12 +24,13 @@
     '--tone-rose',
   ];
 
-  // 预置 6 位插件角色标签（与全局规则双 @ 唤醒表一致）
+  // 预置 7 位插件角色标签（与全局规则双 @ 唤醒表一致）
   const PRESET_ROLE_TAGS = [
     '系统中控',
     '角色管理',
+    'CEO中控',
     '任务管理',
-    '团队通讯',
+    'Tiny Inbox',
     '思维行囊',
     '超级小熊',
   ];
@@ -652,7 +653,7 @@
       const overflowCount = Math.max(0, activeNotes.length - 8);
       if (state.pinWidget.collapsed) {
         return `
-          <aside class="h-glass mp-pin-orb" data-pin-widget data-pin-drag data-palette="${state.palette}">
+          <aside class="h-glass mp-pin-widget mp-pin-orb" data-pin-widget data-pin-drag data-palette="${state.palette}">
             <button type="button" class="mp-pin-orb-btn" data-action="pin-collapse" data-tip="点击展开思维行囊（按住可拖动）" aria-label="展开思维行囊">
               <i class="h-i" data-i="pack" data-s="22"></i>
               ${activeNotes.length > 0 ? `<span class="h-n">${activeNotes.length}</span>` : ''}
@@ -661,7 +662,7 @@
         `;
       }
       return `
-        <aside class="h-root h-glass h-glass--shell h-panel mp-pin-card" data-pin-widget data-palette="${state.palette}">
+        <aside class="h-root h-glass h-glass--shell h-panel mp-pin-widget mp-pin-card" data-pin-widget data-palette="${state.palette}">
           <header class="h-panel__bar mp-dragbar" data-pin-drag>
             <div class="h-panel__id">
               <button type="button" class="h-mark h-mark--plain mp-mark-btn" data-action="pin-collapse" data-tip="点击收起为圆形小背包" aria-label="收起为圆形小背包"><i class="h-i" data-i="pack" data-s="16"></i></button>
@@ -771,7 +772,7 @@
 
           <div class="mp-rz mp-rz-e" data-resize="e"></div>
           <div class="mp-rz mp-rz-s" data-resize="s"></div>
-          <div class="h-panel__grip" data-resize="se"></div>
+          <div class="mp-rz mp-rz-se" data-resize="se" aria-hidden="true"><span class="h-panel__grip"></span></div>
         </div>
         ${renderPinWidget()}
       `);
@@ -797,10 +798,128 @@
       sc.scrollTop = prev;
     }
 
+    const dragLifecycle = new AbortController();
+    let activeGeomDrag = null;
+    function endGeomDrag(ev) {
+      if (!activeGeomDrag) return;
+      if (activeGeomDrag.isPointer && ev?.pointerId != null && activeGeomDrag.pid != null && ev.pointerId !== activeGeomDrag.pid) return;
+      const { ctrl, pid, isPointer, kind, moved } = activeGeomDrag;
+      activeGeomDrag = null;
+      ctrl.abort();
+      if (isPointer && pid != null && root.hasPointerCapture?.(pid)) {
+        try { root.releasePointerCapture(pid); } catch {}
+      }
+      const sh = root.querySelector('[data-shell]');
+      sh?.classList.remove('dragging', 'resizing');
+      if (kind === 'pin') {
+        if (moved) {
+          state.suppressClickUntil = Date.now() + 260;
+          saveJson(PIN_KEY, state.pinWidget);
+        }
+      } else {
+        saveJson(GEOM_KEY, state.geom);
+      }
+    }
+
+    function onWindowGeomStart(e) {
+      if (activeGeomDrag || e.button !== 0 || e.isPrimary === false) return;
+      const path = typeof e.composedPath === 'function' ? e.composedPath() : [];
+      if (!path.includes(root)) return;
+      const rawTarget = path[0] || e.target;
+      const target = rawTarget?.nodeType === 1 ? rawTarget : rawTarget?.parentElement;
+      if (!target) return;
+
+      const resizeEl = state.open ? target.closest?.('[data-resize]') : null;
+      const dragBar = !resizeEl && state.open ? target.closest?.('[data-drag]') : null;
+      const pinDrag = !resizeEl && !dragBar ? target.closest?.('[data-pin-drag]') : null;
+
+      let kind = '';
+      let dir = '';
+      let targetBox = null;
+      if (resizeEl) {
+        kind = 'resize';
+        dir = resizeEl.dataset.resize || 'se';
+        targetBox = root.querySelector('[data-shell]');
+      } else if (dragBar && !target.closest?.('button, input, textarea, select, a')) {
+        kind = 'move';
+        targetBox = root.querySelector('[data-shell]');
+      } else if (pinDrag && (state.pinWidget.collapsed || !target.closest?.('button, input, textarea, select, a'))) {
+        kind = 'pin';
+        targetBox = root.querySelector('[data-pin-widget]');
+      }
+      if (!kind || !targetBox) return;
+
+      e.preventDefault();
+      e.stopPropagation();
+      const rect = targetBox.getBoundingClientRect();
+      const isPointer = e.type === 'pointerdown';
+      const ctrl = new AbortController();
+      const opts = { capture: true, signal: ctrl.signal };
+      if (kind === 'move') targetBox.classList.add('dragging');
+      else if (kind === 'resize') targetBox.classList.add('resizing');
+
+      activeGeomDrag = { kind, dir, rect, sx: e.clientX, sy: e.clientY, pid: isPointer ? e.pointerId : null, isPointer, ctrl, moved: false };
+      const onMove = (ev) => {
+        if (!activeGeomDrag) return;
+        if (isPointer && activeGeomDrag.pid != null && ev.pointerId !== activeGeomDrag.pid) return;
+        const dx = ev.clientX - activeGeomDrag.sx;
+        const dy = ev.clientY - activeGeomDrag.sy;
+        const sh = activeGeomDrag.kind === 'pin' ? root.querySelector('[data-pin-widget]') : root.querySelector('[data-shell]');
+        if (!sh) return;
+        if (activeGeomDrag.kind === 'move') {
+          const nx = clamp(activeGeomDrag.rect.left + dx, 8, Math.max(8, window.innerWidth - activeGeomDrag.rect.width - 8));
+          const ny = clamp(activeGeomDrag.rect.top + dy, 8, Math.max(8, window.innerHeight - 60));
+          sh.style.left = `${nx}px`;
+          sh.style.top = `${ny}px`;
+          state.geom.x = Math.round(nx);
+          state.geom.y = Math.round(ny);
+          state.geom.userDragged = true;
+        } else if (activeGeomDrag.kind === 'resize') {
+          let nw = activeGeomDrag.rect.width;
+          let nh = activeGeomDrag.rect.height;
+          if (activeGeomDrag.dir.includes('e')) nw = clamp(activeGeomDrag.rect.width + dx, 340, Math.min(560, window.innerWidth - activeGeomDrag.rect.left - 12));
+          if (activeGeomDrag.dir.includes('s')) {
+            nh = clamp(activeGeomDrag.rect.height + dy, 300, window.innerHeight - activeGeomDrag.rect.top - 12);
+            state.geom.h = Math.round(nh);
+            state.geom.manualH = true;
+            sh.removeAttribute('data-auto-height');
+            sh.style.height = `${Math.round(nh)}px`;
+            sh.style.minHeight = '';
+          }
+          sh.style.width = `${Math.round(nw)}px`;
+          state.geom.w = Math.round(nw);
+          state.geom.x = Math.round(activeGeomDrag.rect.left);
+          state.geom.y = Math.round(activeGeomDrag.rect.top);
+          state.geom.userDragged = true;
+        } else if (activeGeomDrag.kind === 'pin') {
+          if (!activeGeomDrag.moved && (Math.abs(dx) > 4 || Math.abs(dy) > 4)) activeGeomDrag.moved = true;
+          if (!activeGeomDrag.moved) return;
+          const nx = clamp(activeGeomDrag.rect.left + dx, 8, Math.max(8, window.innerWidth - activeGeomDrag.rect.width - 8));
+          const ny = clamp(activeGeomDrag.rect.top + dy, 8, Math.max(8, window.innerHeight - activeGeomDrag.rect.height - 8));
+          sh.style.left = `${nx}px`;
+          sh.style.top = `${ny}px`;
+          state.pinWidget.x = Math.round(nx);
+          state.pinWidget.y = Math.round(ny);
+        }
+      };
+
+      window.addEventListener(isPointer ? 'pointermove' : 'mousemove', onMove, opts);
+      window.addEventListener(isPointer ? 'pointerup' : 'mouseup', endGeomDrag, opts);
+      window.addEventListener('blur', endGeomDrag, { signal: ctrl.signal });
+      if (isPointer) {
+        window.addEventListener('pointercancel', endGeomDrag, opts);
+        root.addEventListener('lostpointercapture', endGeomDrag, opts);
+        try { root.setPointerCapture(e.pointerId); } catch {}
+      }
+    }
+
+    const capOpts = { capture: true, signal: dragLifecycle.signal };
+    window.addEventListener('pointerdown', onWindowGeomStart, capOpts);
+    window.addEventListener('mousedown', onWindowGeomStart, capOpts);
+
     function bindDragAndResize() {
-      const shell = root.querySelector('[data-shell]');
       const dragBar = root.querySelector('[data-drag]');
-      if (shell && dragBar) {
+      if (dragBar) {
         dragBar.ondblclick = (e) => {
           if (e.target.closest('button')) return;
           state.geom.x = null;
@@ -809,92 +928,6 @@
           state.geom.manualH = false;
           saveJson(GEOM_KEY, state.geom);
           applyGeomStyles();
-        };
-        dragBar.onpointerdown = (e) => {
-          if (e.button !== 0 || e.target.closest('button')) return;
-          const rect = shell.getBoundingClientRect();
-          const sx = e.clientX, sy = e.clientY, ol = rect.left, ot = rect.top;
-          shell.classList.add('dragging');
-          const onMove = (ev) => {
-            const nx = clamp(ol + (ev.clientX - sx), 8, Math.max(8, window.innerWidth - rect.width - 8));
-            const ny = clamp(ot + (ev.clientY - sy), 8, Math.max(8, window.innerHeight - 60));
-            shell.style.left = `${nx}px`; shell.style.top = `${ny}px`;
-            state.geom.x = Math.round(nx); state.geom.y = Math.round(ny); state.geom.userDragged = true;
-          };
-          const onUp = () => {
-            shell.classList.remove('dragging');
-            window.removeEventListener('pointermove', onMove);
-            window.removeEventListener('pointerup', onUp);
-            saveJson(GEOM_KEY, state.geom);
-          };
-          window.addEventListener('pointermove', onMove);
-          window.addEventListener('pointerup', onUp);
-        };
-      }
-
-      root.querySelectorAll('[data-resize]').forEach((h) => {
-        h.onpointerdown = (e) => {
-          if (e.button !== 0 || !shell) return;
-          e.preventDefault(); e.stopPropagation();
-          const dir = h.dataset.resize;
-          const rect = shell.getBoundingClientRect();
-          const sx = e.clientX, sy = e.clientY;
-          shell.classList.add('resizing');
-          const onMove = (ev) => {
-            let nw = rect.width, nh = rect.height;
-            if (dir.includes('e')) nw = clamp(rect.width + (ev.clientX - sx), 340, Math.min(560, window.innerWidth - rect.left - 12));
-            if (dir.includes('s')) {
-              nh = clamp(rect.height + (ev.clientY - sy), 300, window.innerHeight - rect.top - 12);
-              state.geom.h = Math.round(nh);
-              state.geom.manualH = true;
-              shell.removeAttribute('data-auto-height');
-              shell.style.height = `${Math.round(nh)}px`;
-              shell.style.minHeight = '';
-            }
-            shell.style.width = `${Math.round(nw)}px`;
-            state.geom.w = Math.round(nw);
-            state.geom.x = Math.round(rect.left); state.geom.y = Math.round(rect.top);
-            state.geom.userDragged = true;
-          };
-          const onUp = () => {
-            shell.classList.remove('resizing');
-            window.removeEventListener('pointermove', onMove);
-            window.removeEventListener('pointerup', onUp);
-            saveJson(GEOM_KEY, state.geom);
-          };
-          window.addEventListener('pointermove', onMove);
-          window.addEventListener('pointerup', onUp);
-        };
-      });
-
-      const pinEl = root.querySelector('[data-pin-widget]');
-      const pinDrag = root.querySelector('[data-pin-drag]');
-      if (pinEl && pinDrag) {
-        pinDrag.onpointerdown = (e) => {
-          const isOrb = state.pinWidget.collapsed;
-          if (e.button !== 0 || (!isOrb && e.target.closest('button'))) return;
-          const rect = pinEl.getBoundingClientRect();
-          const sx = e.clientX, sy = e.clientY, ol = rect.left, ot = rect.top;
-          let moved = false;
-          const onMove = (ev) => {
-            const dx = ev.clientX - sx, dy = ev.clientY - sy;
-            if (!moved && (Math.abs(dx) > 4 || Math.abs(dy) > 4)) moved = true;
-            if (!moved) return;
-            const nx = clamp(ol + dx, 8, Math.max(8, window.innerWidth - rect.width - 8));
-            const ny = clamp(ot + dy, 8, Math.max(8, window.innerHeight - rect.height - 8));
-            pinEl.style.left = `${nx}px`; pinEl.style.top = `${ny}px`;
-            state.pinWidget.x = Math.round(nx); state.pinWidget.y = Math.round(ny);
-          };
-          const onUp = () => {
-            window.removeEventListener('pointermove', onMove);
-            window.removeEventListener('pointerup', onUp);
-            if (moved) {
-              state.suppressClickUntil = Date.now() + 260;
-              saveJson(PIN_KEY, state.pinWidget);
-            }
-          };
-          window.addEventListener('pointermove', onMove);
-          window.addEventListener('pointerup', onUp);
         };
       }
     }
@@ -1201,9 +1234,10 @@
       lastAutoRefreshAt = now;
       refreshNotes();
     }
-    document.addEventListener('visibilitychange', () => {
+    function onVisibilityChange() {
       if (document.visibilityState === 'visible') autoRefreshOnResume();
-    });
+    }
+    document.addEventListener('visibilitychange', onVisibilityChange);
     window.addEventListener('focus', autoRefreshOnResume);
 
     render();
@@ -1221,6 +1255,12 @@
       syncTheme,
       refreshNotes,
       handleEscape,
+      destroy: () => {
+        endGeomDrag();
+        dragLifecycle.abort();
+        document.removeEventListener('visibilitychange', onVisibilityChange);
+        window.removeEventListener('focus', autoRefreshOnResume);
+      },
     };
   }
 

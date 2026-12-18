@@ -179,9 +179,12 @@ body[data-harness-theme="1"] [data-testid="sidebar-navigation-items"] {
   color: var(--ink);
 }
 
-/* 左侧栏新建对话按钮：保持默认原色导航项，仅图标用紫色，不加强调底色 */
+/* 左侧栏新建对话按钮：保持默认原色导航项，仅图标用紫色，不加强调底色，并与下方导航项像素对齐 */
 body[data-harness-theme="1"] [data-testid="new-conversation-button"] {
-  margin-bottom: var(--s-2) !important;
+  margin-bottom: 0 !important;
+  padding-left: 8px !important;
+  padding-right: 8px !important;
+  gap: 6px !important;
   border-radius: var(--r-sm) !important;
   background: transparent !important;
   color: var(--ink-2) !important;
@@ -190,8 +193,13 @@ body[data-harness-theme="1"] [data-testid="new-conversation-button"] {
   transition: background-color var(--t1) var(--out), color var(--t1) var(--out) !important;
 }
 
+body[data-harness-theme="1"] [data-testid="new-conversation-button"] svg[data-ht-orig-icon="1"] {
+  display: none !important;
+}
+
 body[data-harness-theme="1"] [data-testid="new-conversation-button"] svg {
-  color: var(--tone-violet) !important;
+  color: var(--acc) !important;
+  flex-shrink: 0;
 }
 
 body[data-harness-theme="1"] [data-testid="new-conversation-button"]:hover,
@@ -254,6 +262,11 @@ body[data-harness-theme="1"] :is(
   color: var(--ink) !important;
   box-shadow: var(--ht-sh-ctl) !important;
   font-weight: 600 !important;
+}
+
+/* 会话列表行：隐藏 Antigravity 新增的冗余 "This computer" 环境副标题行，保持单行紧凑胶囊 */
+body[data-harness-theme="1"] :is([data-testid="conversation-row-sidebar"], .agy-sidebar-row) .flex-col > span.text-muted-foreground {
+  display: none !important;
 }
 
 /* 会话列表行：默认透明，鼠标经过浮起白底胶囊（与选中态 --r-pill 轮廓完全一致） */
@@ -366,14 +379,31 @@ body[data-harness-theme="1"] .surface-composer-card:focus-within {
   box-shadow: var(--sh-glass), inset 0 0 0 1px color-mix(in srgb, var(--ink) 20%, transparent) !important;
 }
 
-/* 发送与停止按钮：品牌玻璃红 --gr + --sh-gr + 深红细边（全状态调优） */
+/* 发送与停止按钮：通用形态（28x28 正圆 + 轻盈微高光边，去掉厚重暗色描边） */
 body[data-harness-theme="1"] :is([data-testid="send-button"], [data-testid="input-cancel-button"]) {
+  width: 28px !important;
+  height: 28px !important;
+  min-width: 28px !important;
+  min-height: 28px !important;
   border-radius: var(--r-pill) !important;
-  background: var(--gr) !important;
   color: var(--on-her) !important;
-  box-shadow: var(--sh-gr), inset 0 0 0 1px color-mix(in srgb, var(--her) 45%, var(--ink)) !important;
   opacity: 1 !important;
+  box-sizing: border-box !important;
   transition: filter var(--t1) var(--out), transform var(--tsp) var(--spring), box-shadow var(--t1) var(--out) !important;
+}
+
+/* 发送态：规范库翡翠玻璃绿（--tone-jade #07af81），轻柔高光边 */
+body[data-harness-theme="1"] [data-testid="send-button"]:not(:disabled) {
+  background: radial-gradient(120% 90% at 50% -30%, rgba(255, 255, 255, .34), rgba(255, 255, 255, 0) 62%),
+              radial-gradient(96% 78% at 50% 132%, rgba(164, 244, 214, .46), rgba(164, 244, 214, 0) 62%),
+              linear-gradient(180deg, rgba(16, 185, 134, .92), rgba(7, 158, 114, .96)) !important;
+  box-shadow: 0 6px 14px -8px rgba(7, 175, 129, .45), 0 1px 3px -1px rgba(6, 116, 84, .2), inset 0 0 0 1px rgba(255, 255, 255, .2) !important;
+}
+
+/* 停止生成态：品牌玻璃红 --gr，去掉厚重暗色描边，改为柔和微高光边 */
+body[data-harness-theme="1"] [data-testid="input-cancel-button"] {
+  background: var(--gr) !important;
+  box-shadow: 0 6px 14px -8px rgba(226, 55, 58, .45), 0 1px 3px -1px rgba(150, 16, 24, .2), inset 0 0 0 1px rgba(255, 255, 255, .2) !important;
 }
 
 body[data-harness-theme="1"] :is([data-testid="send-button"]:not(:disabled), [data-testid="input-cancel-button"]) :is(svg, path, polyline, line, rect, span, div) {
@@ -391,14 +421,14 @@ body[data-harness-theme="1"] [data-testid="input-cancel-button"] > :is(span, div
   opacity: 1 !important;
 }
 
-body[data-harness-theme="1"] :is([data-testid="send-button"], [data-testid="input-cancel-button"]):not(:disabled):hover {
-  background: var(--gr) !important;
+body[data-harness-theme="1"] [data-testid="send-button"]:not(:disabled):hover,
+body[data-harness-theme="1"] [data-testid="input-cancel-button"]:hover {
   color: var(--on-her) !important;
-  filter: brightness(1.07) !important;
+  filter: brightness(1.06) !important;
 }
 
-body[data-harness-theme="1"] :is([data-testid="send-button"], [data-testid="input-cancel-button"]):not(:disabled):active {
-  background: var(--gr) !important;
+body[data-harness-theme="1"] [data-testid="send-button"]:not(:disabled):active,
+body[data-harness-theme="1"] [data-testid="input-cancel-button"]:active {
   color: var(--on-her) !important;
   transform: scale(.94) !important;
 }
@@ -419,24 +449,31 @@ body[data-harness-theme="1"] [data-testid="send-button"]:disabled :is(svg, path,
   stroke: var(--ink-3) !important;
 }
 
-/* 输入框底栏容器与按钮组：统一外边距与 6px 按钮间距，避免胶囊贴边或相撞 */
+/* 输入框底栏容器与按钮组：左 = 右 = 下 = 12px（外框 6px + 底栏 6px），全员垂直居中 */
 body[data-harness-theme="1"] :is([data-testid="composer-footer"], .agy-composer-footer, [data-testid="input-box-bottom-toolbar"]) {
-  padding: var(--s-1) var(--s-2) 2px !important;
+  padding: var(--s-1) var(--s-2) var(--s-2) !important;
   gap: var(--s-3) !important;
+  align-items: center !important;
 }
 
 body[data-harness-theme="1"] :is([data-testid="composer-footer"], .agy-composer-footer, [data-testid="input-box-bottom-toolbar"]) > div:first-child,
 body[data-harness-theme="1"] :is([data-testid="composer-footer"], .agy-composer-footer, [data-testid="input-box-bottom-toolbar"]) > div:last-child {
+  display: flex !important;
+  align-items: center !important;
   gap: var(--s-2) !important;
 }
 
 body[data-harness-theme="1"] :is([data-testid="composer-footer"], .agy-composer-footer, [data-testid="input-box-bottom-toolbar"]) #ag-pulse-status-bar {
+  display: inline-flex !important;
+  align-items: center !important;
   margin-left: 0 !important;
   margin-right: var(--s-1) !important;
 }
 
-/* 输入框工具栏次要按钮：胶囊浅底 */
+/* 输入框工具栏次要按钮：统一 28px 高度与轻盈胶囊浅底 */
 body[data-harness-theme="1"] :is([data-testid="composer-footer"], .agy-composer-footer, [data-testid="input-box-bottom-toolbar"]) button:not([data-testid="send-button"]):not([data-testid="input-cancel-button"]):not([data-testid="voice-live-pill"]) {
+  height: 28px !important;
+  box-sizing: border-box !important;
   border-radius: var(--r-pill) !important;
   background: var(--fill-1) !important;
   color: var(--ink-2) !important;
@@ -503,6 +540,34 @@ body[data-harness-theme="1"] :is(
   background: var(--surface) !important;
   box-shadow: var(--ht-sh-card) !important;
   transition: background-color var(--t1) var(--out), box-shadow var(--t1) var(--out) !important;
+}
+
+/* 修改文件总结卡：清除内层原生 border 与圆角，杜绝双层重影边框 */
+body[data-harness-theme="1"] [data-testid="changed-files-card"] {
+  overflow: hidden !important;
+}
+
+body[data-harness-theme="1"] [data-testid="changed-files-card"] > div,
+body[data-harness-theme="1"] [data-testid="changed-files-card"] > div > div,
+body[data-harness-theme="1"] [data-testid="changed-files-card-header"] {
+  border: 0 !important;
+  background: transparent !important;
+  box-shadow: none !important;
+}
+
+body[data-harness-theme="1"] [data-testid="changed-files-card-review"] {
+  border: 0 !important;
+  border-radius: var(--r-pill) !important;
+  background: var(--fill-1) !important;
+  box-shadow: inset 0 0 0 1px var(--line) !important;
+  color: var(--ink-2) !important;
+  padding: var(--s-1) var(--s-3) !important;
+  transition: background-color var(--t1) var(--out), color var(--t1) var(--out) !important;
+}
+
+body[data-harness-theme="1"] [data-testid="changed-files-card-review"]:hover {
+  background: var(--fill-2) !important;
+  color: var(--ink) !important;
 }
 
 body[data-harness-theme="1"] :is([data-testid="artifact-card"], [data-testid="bubble-artifact-card"], .artifact-card):hover {
@@ -853,9 +918,9 @@ body[data-harness-theme="1"] [role="switch"][aria-checked="true"] {
 }
 
 /* session origins: begin */
-html[data-harness-theme="1"] body[data-harness-theme="1"] :is([data-testid="conversation-row-sidebar"], .agy-sidebar-row, [data-testid="conversation-row-history"]):has(a:is([href$="/c/82de5f04-86d8-4e79-b68d-cec35d46a1dd"], [href*="/c/82de5f04-86d8-4e79-b68d-cec35d46a1dd?"], [href$="/c/e3f481c5-0e1e-4a5b-bbb4-62f9aa04a7c6"], [href*="/c/e3f481c5-0e1e-4a5b-bbb4-62f9aa04a7c6?"], [href$="/c/f9674e73-9d49-4f6d-b9fc-15a783d2efcc"], [href*="/c/f9674e73-9d49-4f6d-b9fc-15a783d2efcc?"], [href$="/c/fb18316a-6f08-4d0e-811f-2fafd24583fc"], [href*="/c/fb18316a-6f08-4d0e-811f-2fafd24583fc?"])) { --origin-color: var(--origin-codex); }
+html[data-harness-theme="1"] body[data-harness-theme="1"] :is([data-testid="conversation-row-sidebar"], .agy-sidebar-row, [data-testid="conversation-row-history"]):has(a:is([href$="/c/274c955d-471e-40b8-a340-5c2b7d8c7d40"], [href*="/c/274c955d-471e-40b8-a340-5c2b7d8c7d40?"], [href$="/c/29bc3869-fbeb-4414-a097-1f018db7847f"], [href*="/c/29bc3869-fbeb-4414-a097-1f018db7847f?"], [href$="/c/82de5f04-86d8-4e79-b68d-cec35d46a1dd"], [href*="/c/82de5f04-86d8-4e79-b68d-cec35d46a1dd?"], [href$="/c/e3f481c5-0e1e-4a5b-bbb4-62f9aa04a7c6"], [href*="/c/e3f481c5-0e1e-4a5b-bbb4-62f9aa04a7c6?"], [href$="/c/f9674e73-9d49-4f6d-b9fc-15a783d2efcc"], [href*="/c/f9674e73-9d49-4f6d-b9fc-15a783d2efcc?"], [href$="/c/fb18316a-6f08-4d0e-811f-2fafd24583fc"], [href*="/c/fb18316a-6f08-4d0e-811f-2fafd24583fc?"])) { --origin-color: var(--origin-codex); }
 html[data-harness-theme="1"] body[data-harness-theme="1"] :is([data-testid="conversation-row-sidebar"], .agy-sidebar-row, [data-testid="conversation-row-history"]):has(a:is([href$="/c/c2600a45-e26d-4eaa-8750-4f3d85ba183a"], [href*="/c/c2600a45-e26d-4eaa-8750-4f3d85ba183a?"])) { --origin-color: var(--origin-claude); }
-html[data-harness-theme="1"] body[data-harness-theme="1"] :is([data-testid="conversation-row-sidebar"], .agy-sidebar-row, [data-testid="conversation-row-history"]):has(a:is([href$="/c/82de5f04-86d8-4e79-b68d-cec35d46a1dd"], [href*="/c/82de5f04-86d8-4e79-b68d-cec35d46a1dd?"], [href$="/c/e3f481c5-0e1e-4a5b-bbb4-62f9aa04a7c6"], [href*="/c/e3f481c5-0e1e-4a5b-bbb4-62f9aa04a7c6?"], [href$="/c/f9674e73-9d49-4f6d-b9fc-15a783d2efcc"], [href*="/c/f9674e73-9d49-4f6d-b9fc-15a783d2efcc?"], [href$="/c/fb18316a-6f08-4d0e-811f-2fafd24583fc"], [href*="/c/fb18316a-6f08-4d0e-811f-2fafd24583fc?"], [href$="/c/c2600a45-e26d-4eaa-8750-4f3d85ba183a"], [href*="/c/c2600a45-e26d-4eaa-8750-4f3d85ba183a?"])) {
+html[data-harness-theme="1"] body[data-harness-theme="1"] :is([data-testid="conversation-row-sidebar"], .agy-sidebar-row, [data-testid="conversation-row-history"]):has(a:is([href$="/c/274c955d-471e-40b8-a340-5c2b7d8c7d40"], [href*="/c/274c955d-471e-40b8-a340-5c2b7d8c7d40?"], [href$="/c/29bc3869-fbeb-4414-a097-1f018db7847f"], [href*="/c/29bc3869-fbeb-4414-a097-1f018db7847f?"], [href$="/c/82de5f04-86d8-4e79-b68d-cec35d46a1dd"], [href*="/c/82de5f04-86d8-4e79-b68d-cec35d46a1dd?"], [href$="/c/e3f481c5-0e1e-4a5b-bbb4-62f9aa04a7c6"], [href*="/c/e3f481c5-0e1e-4a5b-bbb4-62f9aa04a7c6?"], [href$="/c/f9674e73-9d49-4f6d-b9fc-15a783d2efcc"], [href*="/c/f9674e73-9d49-4f6d-b9fc-15a783d2efcc?"], [href$="/c/fb18316a-6f08-4d0e-811f-2fafd24583fc"], [href*="/c/fb18316a-6f08-4d0e-811f-2fafd24583fc?"], [href$="/c/c2600a45-e26d-4eaa-8750-4f3d85ba183a"], [href*="/c/c2600a45-e26d-4eaa-8750-4f3d85ba183a?"])) {
   --origin-glass: radial-gradient(120% 90% at 50% -30%, color-mix(in srgb, var(--origin-text) 30%, transparent), transparent 62%),
                   radial-gradient(96% 78% at 50% 132%, color-mix(in srgb, var(--origin-text) 34%, transparent), transparent 62%),
                   linear-gradient(180deg, color-mix(in srgb, var(--origin-color) 89%, var(--origin-text)), color-mix(in srgb, var(--origin-color) 93%, var(--ink)));
@@ -863,7 +928,7 @@ html[data-harness-theme="1"] body[data-harness-theme="1"] :is([data-testid="conv
 }
 
 /* 只绑定真实交接会话。选中是导航状态，不能代替运行或未读。 */
-html[data-harness-theme="1"] body[data-harness-theme="1"] :is([data-testid="conversation-row-sidebar"], .agy-sidebar-row, [data-testid="conversation-row-history"]):has(a:is([href$="/c/82de5f04-86d8-4e79-b68d-cec35d46a1dd"], [href*="/c/82de5f04-86d8-4e79-b68d-cec35d46a1dd?"], [href$="/c/e3f481c5-0e1e-4a5b-bbb4-62f9aa04a7c6"], [href*="/c/e3f481c5-0e1e-4a5b-bbb4-62f9aa04a7c6?"], [href$="/c/f9674e73-9d49-4f6d-b9fc-15a783d2efcc"], [href*="/c/f9674e73-9d49-4f6d-b9fc-15a783d2efcc?"], [href$="/c/fb18316a-6f08-4d0e-811f-2fafd24583fc"], [href*="/c/fb18316a-6f08-4d0e-811f-2fafd24583fc?"], [href$="/c/c2600a45-e26d-4eaa-8750-4f3d85ba183a"], [href*="/c/c2600a45-e26d-4eaa-8750-4f3d85ba183a?"])) {
+html[data-harness-theme="1"] body[data-harness-theme="1"] :is([data-testid="conversation-row-sidebar"], .agy-sidebar-row, [data-testid="conversation-row-history"]):has(a:is([href$="/c/274c955d-471e-40b8-a340-5c2b7d8c7d40"], [href*="/c/274c955d-471e-40b8-a340-5c2b7d8c7d40?"], [href$="/c/29bc3869-fbeb-4414-a097-1f018db7847f"], [href*="/c/29bc3869-fbeb-4414-a097-1f018db7847f?"], [href$="/c/82de5f04-86d8-4e79-b68d-cec35d46a1dd"], [href*="/c/82de5f04-86d8-4e79-b68d-cec35d46a1dd?"], [href$="/c/e3f481c5-0e1e-4a5b-bbb4-62f9aa04a7c6"], [href*="/c/e3f481c5-0e1e-4a5b-bbb4-62f9aa04a7c6?"], [href$="/c/f9674e73-9d49-4f6d-b9fc-15a783d2efcc"], [href*="/c/f9674e73-9d49-4f6d-b9fc-15a783d2efcc?"], [href$="/c/fb18316a-6f08-4d0e-811f-2fafd24583fc"], [href*="/c/fb18316a-6f08-4d0e-811f-2fafd24583fc?"], [href$="/c/c2600a45-e26d-4eaa-8750-4f3d85ba183a"], [href*="/c/c2600a45-e26d-4eaa-8750-4f3d85ba183a?"])) {
   --ht-row-bg: var(--paper);
   --origin-fg: var(--ink-2);
   --origin-fill: transparent;
@@ -874,23 +939,23 @@ html[data-harness-theme="1"] body[data-harness-theme="1"] :is([data-testid="conv
   font-weight: 400 !important;
   animation: none !important;
 }
-html[data-harness-theme="1"] body[data-harness-theme="1"] :is([data-testid="conversation-row-sidebar"], .agy-sidebar-row, [data-testid="conversation-row-history"]):has(a:is([href$="/c/82de5f04-86d8-4e79-b68d-cec35d46a1dd"], [href*="/c/82de5f04-86d8-4e79-b68d-cec35d46a1dd?"], [href$="/c/e3f481c5-0e1e-4a5b-bbb4-62f9aa04a7c6"], [href*="/c/e3f481c5-0e1e-4a5b-bbb4-62f9aa04a7c6?"], [href$="/c/f9674e73-9d49-4f6d-b9fc-15a783d2efcc"], [href*="/c/f9674e73-9d49-4f6d-b9fc-15a783d2efcc?"], [href$="/c/fb18316a-6f08-4d0e-811f-2fafd24583fc"], [href*="/c/fb18316a-6f08-4d0e-811f-2fafd24583fc?"], [href$="/c/c2600a45-e26d-4eaa-8750-4f3d85ba183a"], [href*="/c/c2600a45-e26d-4eaa-8750-4f3d85ba183a?"])):hover {
+html[data-harness-theme="1"] body[data-harness-theme="1"] :is([data-testid="conversation-row-sidebar"], .agy-sidebar-row, [data-testid="conversation-row-history"]):has(a:is([href$="/c/274c955d-471e-40b8-a340-5c2b7d8c7d40"], [href*="/c/274c955d-471e-40b8-a340-5c2b7d8c7d40?"], [href$="/c/29bc3869-fbeb-4414-a097-1f018db7847f"], [href*="/c/29bc3869-fbeb-4414-a097-1f018db7847f?"], [href$="/c/82de5f04-86d8-4e79-b68d-cec35d46a1dd"], [href*="/c/82de5f04-86d8-4e79-b68d-cec35d46a1dd?"], [href$="/c/e3f481c5-0e1e-4a5b-bbb4-62f9aa04a7c6"], [href*="/c/e3f481c5-0e1e-4a5b-bbb4-62f9aa04a7c6?"], [href$="/c/f9674e73-9d49-4f6d-b9fc-15a783d2efcc"], [href*="/c/f9674e73-9d49-4f6d-b9fc-15a783d2efcc?"], [href$="/c/fb18316a-6f08-4d0e-811f-2fafd24583fc"], [href*="/c/fb18316a-6f08-4d0e-811f-2fafd24583fc?"], [href$="/c/c2600a45-e26d-4eaa-8750-4f3d85ba183a"], [href*="/c/c2600a45-e26d-4eaa-8750-4f3d85ba183a?"])):hover {
   --origin-fill: var(--raise);
   --ht-row-bg: var(--raise);
 }
-html[data-harness-theme="1"] body[data-harness-theme="1"] :is([data-testid="conversation-row-sidebar"], .agy-sidebar-row, [data-testid="conversation-row-history"]):has(a:is([href$="/c/82de5f04-86d8-4e79-b68d-cec35d46a1dd"], [href*="/c/82de5f04-86d8-4e79-b68d-cec35d46a1dd?"], [href$="/c/e3f481c5-0e1e-4a5b-bbb4-62f9aa04a7c6"], [href*="/c/e3f481c5-0e1e-4a5b-bbb4-62f9aa04a7c6?"], [href$="/c/f9674e73-9d49-4f6d-b9fc-15a783d2efcc"], [href*="/c/f9674e73-9d49-4f6d-b9fc-15a783d2efcc?"], [href$="/c/fb18316a-6f08-4d0e-811f-2fafd24583fc"], [href*="/c/fb18316a-6f08-4d0e-811f-2fafd24583fc?"], [href$="/c/c2600a45-e26d-4eaa-8750-4f3d85ba183a"], [href*="/c/c2600a45-e26d-4eaa-8750-4f3d85ba183a?"])):has([data-testid="status-loading-spinner"], [data-agent-state-dot], [data-unread="true"]),
-html[data-harness-theme="1"] body[data-harness-theme="1"] :is([data-testid="conversation-row-sidebar"], .agy-sidebar-row, [data-testid="conversation-row-history"]):has(a:is([href$="/c/82de5f04-86d8-4e79-b68d-cec35d46a1dd"], [href*="/c/82de5f04-86d8-4e79-b68d-cec35d46a1dd?"], [href$="/c/e3f481c5-0e1e-4a5b-bbb4-62f9aa04a7c6"], [href*="/c/e3f481c5-0e1e-4a5b-bbb4-62f9aa04a7c6?"], [href$="/c/f9674e73-9d49-4f6d-b9fc-15a783d2efcc"], [href*="/c/f9674e73-9d49-4f6d-b9fc-15a783d2efcc?"], [href$="/c/fb18316a-6f08-4d0e-811f-2fafd24583fc"], [href*="/c/fb18316a-6f08-4d0e-811f-2fafd24583fc?"], [href$="/c/c2600a45-e26d-4eaa-8750-4f3d85ba183a"], [href*="/c/c2600a45-e26d-4eaa-8750-4f3d85ba183a?"])):is([data-ht-active-group], [data-running="true"], [data-unread="true"], [aria-busy="true"]) {
+html[data-harness-theme="1"] body[data-harness-theme="1"] :is([data-testid="conversation-row-sidebar"], .agy-sidebar-row, [data-testid="conversation-row-history"]):has(a:is([href$="/c/274c955d-471e-40b8-a340-5c2b7d8c7d40"], [href*="/c/274c955d-471e-40b8-a340-5c2b7d8c7d40?"], [href$="/c/29bc3869-fbeb-4414-a097-1f018db7847f"], [href*="/c/29bc3869-fbeb-4414-a097-1f018db7847f?"], [href$="/c/82de5f04-86d8-4e79-b68d-cec35d46a1dd"], [href*="/c/82de5f04-86d8-4e79-b68d-cec35d46a1dd?"], [href$="/c/e3f481c5-0e1e-4a5b-bbb4-62f9aa04a7c6"], [href*="/c/e3f481c5-0e1e-4a5b-bbb4-62f9aa04a7c6?"], [href$="/c/f9674e73-9d49-4f6d-b9fc-15a783d2efcc"], [href*="/c/f9674e73-9d49-4f6d-b9fc-15a783d2efcc?"], [href$="/c/fb18316a-6f08-4d0e-811f-2fafd24583fc"], [href*="/c/fb18316a-6f08-4d0e-811f-2fafd24583fc?"], [href$="/c/c2600a45-e26d-4eaa-8750-4f3d85ba183a"], [href*="/c/c2600a45-e26d-4eaa-8750-4f3d85ba183a?"])):has([data-testid="status-loading-spinner"], [data-agent-state-dot], [data-unread="true"]),
+html[data-harness-theme="1"] body[data-harness-theme="1"] :is([data-testid="conversation-row-sidebar"], .agy-sidebar-row, [data-testid="conversation-row-history"]):has(a:is([href$="/c/274c955d-471e-40b8-a340-5c2b7d8c7d40"], [href*="/c/274c955d-471e-40b8-a340-5c2b7d8c7d40?"], [href$="/c/29bc3869-fbeb-4414-a097-1f018db7847f"], [href*="/c/29bc3869-fbeb-4414-a097-1f018db7847f?"], [href$="/c/82de5f04-86d8-4e79-b68d-cec35d46a1dd"], [href*="/c/82de5f04-86d8-4e79-b68d-cec35d46a1dd?"], [href$="/c/e3f481c5-0e1e-4a5b-bbb4-62f9aa04a7c6"], [href*="/c/e3f481c5-0e1e-4a5b-bbb4-62f9aa04a7c6?"], [href$="/c/f9674e73-9d49-4f6d-b9fc-15a783d2efcc"], [href*="/c/f9674e73-9d49-4f6d-b9fc-15a783d2efcc?"], [href$="/c/fb18316a-6f08-4d0e-811f-2fafd24583fc"], [href*="/c/fb18316a-6f08-4d0e-811f-2fafd24583fc?"], [href$="/c/c2600a45-e26d-4eaa-8750-4f3d85ba183a"], [href*="/c/c2600a45-e26d-4eaa-8750-4f3d85ba183a?"])):is([data-ht-active-group], [data-running="true"], [data-unread="true"], [aria-busy="true"]) {
   --origin-fg: var(--origin-text);
   --origin-fill: var(--origin-glass);
   --ht-row-bg: var(--origin-color);
   --origin-shadow: var(--origin-elevation), inset 0 0 0 1px color-mix(in srgb, var(--origin-color) 45%, transparent);
   font-weight: 600 !important;
 }
-html[data-harness-theme="1"] body[data-harness-theme="1"] :is([data-testid="conversation-row-sidebar"], .agy-sidebar-row, [data-testid="conversation-row-history"]):has(a:is([href$="/c/82de5f04-86d8-4e79-b68d-cec35d46a1dd"], [href*="/c/82de5f04-86d8-4e79-b68d-cec35d46a1dd?"], [href$="/c/e3f481c5-0e1e-4a5b-bbb4-62f9aa04a7c6"], [href*="/c/e3f481c5-0e1e-4a5b-bbb4-62f9aa04a7c6?"], [href$="/c/f9674e73-9d49-4f6d-b9fc-15a783d2efcc"], [href*="/c/f9674e73-9d49-4f6d-b9fc-15a783d2efcc?"], [href$="/c/fb18316a-6f08-4d0e-811f-2fafd24583fc"], [href*="/c/fb18316a-6f08-4d0e-811f-2fafd24583fc?"], [href$="/c/c2600a45-e26d-4eaa-8750-4f3d85ba183a"], [href*="/c/c2600a45-e26d-4eaa-8750-4f3d85ba183a?"])),
-html[data-harness-theme="1"] body[data-harness-theme="1"] :is([data-testid="conversation-row-sidebar"], .agy-sidebar-row, [data-testid="conversation-row-history"]):has(a:is([href$="/c/82de5f04-86d8-4e79-b68d-cec35d46a1dd"], [href*="/c/82de5f04-86d8-4e79-b68d-cec35d46a1dd?"], [href$="/c/e3f481c5-0e1e-4a5b-bbb4-62f9aa04a7c6"], [href*="/c/e3f481c5-0e1e-4a5b-bbb4-62f9aa04a7c6?"], [href$="/c/f9674e73-9d49-4f6d-b9fc-15a783d2efcc"], [href*="/c/f9674e73-9d49-4f6d-b9fc-15a783d2efcc?"], [href$="/c/fb18316a-6f08-4d0e-811f-2fafd24583fc"], [href*="/c/fb18316a-6f08-4d0e-811f-2fafd24583fc?"], [href$="/c/c2600a45-e26d-4eaa-8750-4f3d85ba183a"], [href*="/c/c2600a45-e26d-4eaa-8750-4f3d85ba183a?"])) :is(span, svg, div, button, a) {
+html[data-harness-theme="1"] body[data-harness-theme="1"] :is([data-testid="conversation-row-sidebar"], .agy-sidebar-row, [data-testid="conversation-row-history"]):has(a:is([href$="/c/274c955d-471e-40b8-a340-5c2b7d8c7d40"], [href*="/c/274c955d-471e-40b8-a340-5c2b7d8c7d40?"], [href$="/c/29bc3869-fbeb-4414-a097-1f018db7847f"], [href*="/c/29bc3869-fbeb-4414-a097-1f018db7847f?"], [href$="/c/82de5f04-86d8-4e79-b68d-cec35d46a1dd"], [href*="/c/82de5f04-86d8-4e79-b68d-cec35d46a1dd?"], [href$="/c/e3f481c5-0e1e-4a5b-bbb4-62f9aa04a7c6"], [href*="/c/e3f481c5-0e1e-4a5b-bbb4-62f9aa04a7c6?"], [href$="/c/f9674e73-9d49-4f6d-b9fc-15a783d2efcc"], [href*="/c/f9674e73-9d49-4f6d-b9fc-15a783d2efcc?"], [href$="/c/fb18316a-6f08-4d0e-811f-2fafd24583fc"], [href*="/c/fb18316a-6f08-4d0e-811f-2fafd24583fc?"], [href$="/c/c2600a45-e26d-4eaa-8750-4f3d85ba183a"], [href*="/c/c2600a45-e26d-4eaa-8750-4f3d85ba183a?"])),
+html[data-harness-theme="1"] body[data-harness-theme="1"] :is([data-testid="conversation-row-sidebar"], .agy-sidebar-row, [data-testid="conversation-row-history"]):has(a:is([href$="/c/274c955d-471e-40b8-a340-5c2b7d8c7d40"], [href*="/c/274c955d-471e-40b8-a340-5c2b7d8c7d40?"], [href$="/c/29bc3869-fbeb-4414-a097-1f018db7847f"], [href*="/c/29bc3869-fbeb-4414-a097-1f018db7847f?"], [href$="/c/82de5f04-86d8-4e79-b68d-cec35d46a1dd"], [href*="/c/82de5f04-86d8-4e79-b68d-cec35d46a1dd?"], [href$="/c/e3f481c5-0e1e-4a5b-bbb4-62f9aa04a7c6"], [href*="/c/e3f481c5-0e1e-4a5b-bbb4-62f9aa04a7c6?"], [href$="/c/f9674e73-9d49-4f6d-b9fc-15a783d2efcc"], [href*="/c/f9674e73-9d49-4f6d-b9fc-15a783d2efcc?"], [href$="/c/fb18316a-6f08-4d0e-811f-2fafd24583fc"], [href*="/c/fb18316a-6f08-4d0e-811f-2fafd24583fc?"], [href$="/c/c2600a45-e26d-4eaa-8750-4f3d85ba183a"], [href*="/c/c2600a45-e26d-4eaa-8750-4f3d85ba183a?"])) :is(span, svg, div, button, a) {
   color: var(--origin-fg) !important;
 }
-html[data-harness-theme="1"] body[data-harness-theme="1"] :is([data-testid="conversation-row-sidebar"], .agy-sidebar-row, [data-testid="conversation-row-history"]):has(a:is([href$="/c/82de5f04-86d8-4e79-b68d-cec35d46a1dd"], [href*="/c/82de5f04-86d8-4e79-b68d-cec35d46a1dd?"], [href$="/c/e3f481c5-0e1e-4a5b-bbb4-62f9aa04a7c6"], [href*="/c/e3f481c5-0e1e-4a5b-bbb4-62f9aa04a7c6?"], [href$="/c/f9674e73-9d49-4f6d-b9fc-15a783d2efcc"], [href*="/c/f9674e73-9d49-4f6d-b9fc-15a783d2efcc?"], [href$="/c/fb18316a-6f08-4d0e-811f-2fafd24583fc"], [href*="/c/fb18316a-6f08-4d0e-811f-2fafd24583fc?"], [href$="/c/c2600a45-e26d-4eaa-8750-4f3d85ba183a"], [href*="/c/c2600a45-e26d-4eaa-8750-4f3d85ba183a?"])) :is(.agy-row-actions, .agy-row-shortcut-badge)::before {
+html[data-harness-theme="1"] body[data-harness-theme="1"] :is([data-testid="conversation-row-sidebar"], .agy-sidebar-row, [data-testid="conversation-row-history"]):has(a:is([href$="/c/274c955d-471e-40b8-a340-5c2b7d8c7d40"], [href*="/c/274c955d-471e-40b8-a340-5c2b7d8c7d40?"], [href$="/c/29bc3869-fbeb-4414-a097-1f018db7847f"], [href*="/c/29bc3869-fbeb-4414-a097-1f018db7847f?"], [href$="/c/82de5f04-86d8-4e79-b68d-cec35d46a1dd"], [href*="/c/82de5f04-86d8-4e79-b68d-cec35d46a1dd?"], [href$="/c/e3f481c5-0e1e-4a5b-bbb4-62f9aa04a7c6"], [href*="/c/e3f481c5-0e1e-4a5b-bbb4-62f9aa04a7c6?"], [href$="/c/f9674e73-9d49-4f6d-b9fc-15a783d2efcc"], [href*="/c/f9674e73-9d49-4f6d-b9fc-15a783d2efcc?"], [href$="/c/fb18316a-6f08-4d0e-811f-2fafd24583fc"], [href*="/c/fb18316a-6f08-4d0e-811f-2fafd24583fc?"], [href$="/c/c2600a45-e26d-4eaa-8750-4f3d85ba183a"], [href*="/c/c2600a45-e26d-4eaa-8750-4f3d85ba183a?"])) :is(.agy-row-actions, .agy-row-shortcut-badge)::before {
   background: var(--origin-fill) !important;
   border-radius: 0 var(--r-pill) var(--r-pill) 0 !important;
 }

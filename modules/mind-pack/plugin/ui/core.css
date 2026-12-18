@@ -1,4 +1,5 @@
 /* Mind Pack（思维行囊）独立可挂载悬浮组件样式 — Harness UI 视觉规范 */
+:host { pointer-events: none; }
 :host, .mp-root {
   box-sizing: border-box;
 }
@@ -8,18 +9,28 @@
 /* 主悬浮行囊面板（高层级，严格使用 --z-pack） */
 .mp-shell {
   position: fixed;
+  pointer-events: auto;
   z-index: var(--z-pack);
   display: flex;
   flex-direction: column;
   overflow: hidden;
 }
+[data-pin-widget], .mp-pin-widget, .mp-pin-orb, .mp-pin-card { pointer-events: auto; }
+.mp-shell, .mp-dragbar, .mp-rz, .mp-shell button, [data-pin-widget], [data-pin-widget] button, .mp-pin-widget, .mp-pin-widget button { -webkit-app-region: no-drag; }
 .mp-shell.dragging, .mp-shell.resizing { user-select: none; }
 .mp-shell[data-auto-height="1"] .mp-scroll { flex: 0 1 auto; min-height: 0; }
 
-/* 缩放手柄（右边/底边隐形拖区，右下角用规范 .h-panel__grip） */
-.mp-rz { position: absolute; z-index: 5; }
-.mp-rz-e { top: var(--s-4); right: 0; bottom: var(--s-4); width: var(--s-2); cursor: ew-resize; }
-.mp-rz-s { left: var(--s-4); right: var(--s-4); bottom: 0; height: var(--s-2); cursor: ns-resize; }
+/* 缩放手柄（右边/底边隐形拖区，右下角 24x24 热区包裹规范 .h-panel__grip） */
+.mp-rz {
+  position: absolute;
+  z-index: 45;
+  pointer-events: auto;
+  touch-action: none;
+  user-select: none;
+}
+.mp-rz-e { top: var(--s-4); right: 0; bottom: 24px; width: var(--s-2); cursor: ew-resize; }
+.mp-rz-s { left: var(--s-4); right: 24px; bottom: 0; height: var(--s-2); cursor: ns-resize; }
+.mp-rz-se { right: 0; bottom: 0; width: 24px; height: 24px; cursor: nwse-resize; }
 
 /* 顶栏拖拽态 */
 .mp-dragbar { cursor: grab; user-select: none; flex: none; }

@@ -1006,9 +1006,9 @@
       return list.find((x) => x.id === roleId) || null;
     }
 
-    async function loadRoles(keepSelection = true, { resume = false } = {}) {
+    async function loadRoles(keepSelection = true, { resume = false, keepDraft = false } = {}) {
       const detailSeq = detailReqSeq;
-      if (!resume) {
+      if (!resume && !keepDraft) {
         loadIdeas().then(() => {
           const cntEl = shell.querySelector('.rm-idea-cnt');
           if (cntEl) {
@@ -1021,7 +1021,7 @@
       const res = await rpc('roles_list');
       if (resume && (!canResume() || detailSeq !== detailReqSeq || !res?.ok)) return;
       if (!res?.ok) {
-        toast(res?.error || '加载角色列表失败');
+        if (!keepDraft) toast(res?.error || '加载角色列表失败');
         return;
       }
       state.configured = Boolean(res.configured);
@@ -1034,11 +1034,12 @@
       state.counts = res.counts || state.counts;
       if (typeof onCountsChange === 'function') onCountsChange(state.counts);
 
-      // Keep the current document and scroll position when the host regains focus.
-      if (resume) {
-        const current = [...state.roles, ...state.archivedRoles].find(r => r.id === state.detail?.role?.id);
-        if (current) state.detail.role.avatar_data = current.avatar_data;
-        if (state.view !== 'channel') render();
+      // Keep the current document, draft edits and open menus when resuming or preserving draft.
+      if (resume || keepDraft || state.editMode || state.fileDirty) {
+        const current = [...state.roles, ...state.archivedRoles].find((r) => r.id === state.detail?.role?.id);
+        if (current && state.detail?.role) state.detail.role.avatar_data = current.avatar_data;
+        const menuOpen = Boolean(state.openMenu || state.skinDrop || state.channelCtxMenu || state.channelAtOpen);
+        if (state.view !== 'channel' && !menuOpen && !state.editMode && !state.fileDirty) render();
         return;
       }
       if (!state.configured && !state.roles.length && state.view === 'detail') {
@@ -1461,8 +1462,9 @@
             };
           }
           toast(failN > 0 ? `头像补全结束：成功 ${okN} 个，失败 ${failN} 个。首条原因：${reason || '未返回具体原因'}` : `头像补全完成：已生成 ${okN} 个头像`);
-          await loadRoles(true);
-          if (state.view === 'channel') await loadChannel(true);
+          const preserve = Boolean(state.editMode || state.fileDirty || state.openMenu || state.skinDrop);
+          await loadRoles(true, { keepDraft: preserve });
+          if (state.view === 'channel') await loadChannel(true, { refreshAvatars: true });
           return;
         }
         if (changed && !state.openMenu && !state.skinDrop) {
@@ -1489,27 +1491,34 @@
       }
     }
 
-    async function loadChannel(silent = false, { poll = false } = {}) {
+    async function loadChannel(silent = false, { poll = false, refreshAvatars = false } = {}) {
       if (!silent) { state.channelLoading = true; render(); }
       const prevLen = (state.channelMessages || []).length;
       const prevLastId = prevLen > 0 ? String(state.channelMessages[prevLen - 1]?.id || '') : '';
       const prevTypingSig = JSON.stringify(state.channelTyping || {});
-      const hasAvatars = poll && state.channelMembers.some(m => m.avatar_data) && Boolean(state.channelUserAvatar);
+      const prevAvatarsSig = JSON.stringify({
+        u: state.channelUserAvatar || '',
+        m: (state.channelMembers || []).map((m) => [m.id, m.avatar_data || '']),
+      });
+      const isPoll = Boolean(poll && !refreshAvatars);
+      const cachedAvatars = new Map((state.channelMembers || []).filter((m) => m.avatar_data).map((m) => [m.id, m.avatar_data]));
+      const omitAvatars = isPoll && cachedAvatars.size > 0 && Boolean(state.channelUserAvatar);
       const res = await rpc('core_request', {
         method: 'GET',
         path: '/api/channel',
-        query: { limit: 80, avatars: hasAvatars ? '0' : '1' },
+        query: { limit: 80, avatars: omitAvatars ? '0' : '1' },
       });
       state.channelLoading = false;
       if (res && res.ok) {
-        const members = res.members || [];
-        if (hasAvatars) {
-          const current = new Map(state.channelMembers.map(m => [m.id, m.avatar_data]));
-          for (const m of members) m.avatar_data = current.get(m.id) || '';
+        const rawMembers = Array.isArray(res.members) ? res.members : [];
+        if (omitAvatars) {
+          state.channelMembers = rawMembers.map((m) => (
+            m.avatar_data ? Object.assign({}, m) : Object.assign({}, m, { avatar_data: cachedAvatars.get(m.id) || '' })
+          ));
         } else {
+          state.channelMembers = rawMembers.map((m) => Object.assign({}, m, { avatar_data: m.avatar_data || '' }));
           state.channelUserAvatar = res.user_avatar_data || '';
         }
-        state.channelMembers = members;
         state.channelMessages = res.messages || [];
         state.channelTyping = res.typing || { active: false, actors: [], phase: '' };
       }
@@ -1518,8 +1527,14 @@
       const nextLastId = nextLen > 0 ? String(state.channelMessages[nextLen - 1]?.id || '') : '';
       const hasNew = nextLen !== prevLen || nextLastId !== prevLastId;
       const typingChanged = JSON.stringify(state.channelTyping || {}) !== prevTypingSig;
-      const menuOpen = Boolean(state.openMenu || state.skinDrop);
-      if (!silent || ((hasNew || typingChanged || !poll) && !menuOpen && canResume())) {
+      const nextAvatarsSig = JSON.stringify({
+        u: state.channelUserAvatar || '',
+        m: (state.channelMembers || []).map((m) => [m.id, m.avatar_data || '']),
+      });
+      const avatarsChanged = nextAvatarsSig !== prevAvatarsSig;
+      const menuOpen = Boolean(state.openMenu || state.skinDrop || state.channelCtxMenu || state.channelAtOpen);
+      const draftEditing = Boolean(state.editMode || state.fileDirty);
+      if (!silent || ((hasNew || typingChanged || avatarsChanged) && !menuOpen && !draftEditing)) {
         render();
         if (!silent || hasNew) {
           const feed = shell.querySelector('[data-ch-feed]');
@@ -4727,55 +4742,97 @@
     });
     shell.addEventListener('scroll', hideTip, true);
 
-    // Drag & resize (popover mode; double-click header resets to adaptive size)
+    // Drag & resize (popover mode — window capture + mouse fallback + pointer capture; double-click header resets to adaptive size)
+    const dragLifecycle = new AbortController();
+    let endDragResize = null;
     if (!standalone) {
       let mode = '';
       let startX = 0, startY = 0, startPos = null;
+      let dragController = null;
+      let activePid = null;
+      let isPointer = false;
+
       shell.addEventListener('dblclick', (e) => {
         if (!e.target.closest('[data-drag-handle]') || e.target.closest('button')) return;
         state.positioned = false;
         positionNearAnchor();
         toast('已恢复默认窗口位置与尺寸');
       });
-      shell.addEventListener('pointerdown', (e) => {
-        const rz = e.target.closest('[data-rz]');
+
+      const finishGeomDrag = (ev) => {
+        if (!mode) return;
+        if (isPointer && ev?.pointerId != null && activePid != null && ev.pointerId !== activePid) return;
+        mode = '';
+        startPos = null;
+        if (dragController) {
+          dragController.abort();
+          dragController = null;
+        }
+        if (isPointer && activePid != null && shell.hasPointerCapture?.(activePid)) {
+          try { shell.releasePointerCapture(activePid); } catch {}
+        }
+        activePid = null;
+        shell.classList.remove('dragging', 'resizing');
+      };
+      endDragResize = finishGeomDrag;
+
+      const onGeomStart = (e) => {
+        if (!state.open || mode || e.button !== 0 || e.isPrimary === false) return;
+        const path = typeof e.composedPath === 'function' ? e.composedPath() : [];
+        if (!path.includes(shell)) return;
+        const rawTarget = path[0] || e.target;
+        const target = rawTarget?.nodeType === 1 ? rawTarget : rawTarget?.parentElement;
+        const rz = target?.closest?.('[data-rz]');
+        const hd = !rz && target?.closest?.('[data-drag-handle]');
         if (rz) {
           mode = `rz-${rz.getAttribute('data-rz')}`;
           shell.classList.add('resizing');
-        } else if (e.target.closest('[data-drag-handle]') && !e.target.closest('button')) {
+        } else if (hd && !target?.closest?.('button, input, select, textarea, a')) {
           mode = 'drag';
           shell.classList.add('dragging');
         } else {
           return;
         }
+        e.preventDefault();
+        e.stopPropagation();
         startX = e.clientX;
         startY = e.clientY;
         const liveRect = shell.getBoundingClientRect();
         startPos = { ...state.pos, w: liveRect.width || state.pos.w, h: liveRect.height || state.pos.h };
-        e.preventDefault();
-      });
-      window.addEventListener('pointermove', (e) => {
-        if (!mode || !startPos) return;
-        const dx = e.clientX - startX;
-        const dy = e.clientY - startY;
-        if (mode === 'drag') {
-          state.pos.x = startPos.x + dx;
-          state.pos.y = startPos.y + dy;
-        } else {
-          if (mode.includes('e')) state.pos.w = startPos.w + dx;
-          if (mode.includes('s')) {
-            state.pos.h = startPos.h + dy;
-            state.pos.manualH = true;
+        isPointer = e.type === 'pointerdown';
+        activePid = isPointer ? e.pointerId : null;
+        dragController = new AbortController();
+        const opts = { capture: true, signal: dragController.signal };
+        const onMove = (ev) => {
+          if (!mode || !startPos) return;
+          if (isPointer && activePid != null && ev.pointerId !== activePid) return;
+          const dx = ev.clientX - startX;
+          const dy = ev.clientY - startY;
+          if (mode === 'drag') {
+            state.pos.x = startPos.x + dx;
+            state.pos.y = startPos.y + dy;
+          } else {
+            if (mode.includes('e')) state.pos.w = startPos.w + dx;
+            if (mode.includes('s')) {
+              state.pos.h = startPos.h + dy;
+              state.pos.manualH = true;
+            }
           }
+          applyPos();
+        };
+        window.addEventListener(isPointer ? 'pointermove' : 'mousemove', onMove, opts);
+        window.addEventListener(isPointer ? 'pointerup' : 'mouseup', finishGeomDrag, opts);
+        window.addEventListener('blur', finishGeomDrag, { signal: dragController.signal });
+        if (isPointer) {
+          window.addEventListener('pointercancel', finishGeomDrag, opts);
+          shell.addEventListener('lostpointercapture', finishGeomDrag, opts);
+          try { shell.setPointerCapture(e.pointerId); } catch {}
         }
-        applyPos();
-      });
-      window.addEventListener('pointerup', () => {
-        if (!mode) return;
-        mode = '';
-        startPos = null;
-        shell.classList.remove('dragging', 'resizing');
-      });
+      };
+
+      const capOpts = { capture: true, signal: dragLifecycle.signal };
+      window.addEventListener('pointerdown', onGeomStart, capOpts);
+      window.addEventListener('mousedown', onGeomStart, capOpts);
     }
 
     const api = {
@@ -4793,7 +4850,7 @@
         if (typeof onOpenChange === 'function') onOpenChange(true);
         render();
         await loadRoles(true);
-        if (state.view === 'channel') await loadChannel(false);
+        if (state.view === 'channel') await loadChannel(false, { refreshAvatars: true });
         pollAvatarJob(false);
       },
       close: (force = false) => {
@@ -4859,6 +4916,8 @@
       },
       destroy: () => {
         state.open = false;
+        if (endDragResize) endDragResize();
+        dragLifecycle.abort();
         window.removeEventListener('focus', autoRefreshOnResume);
         document.removeEventListener('visibilitychange', onVisibilityChange);
         clearInterval(channelPollTimer);
@@ -4881,7 +4940,7 @@
       if (!canResume() || now - lastAutoRefreshAt < 3000) return;
       lastAutoRefreshAt = now;
       loadRoles(true, { resume: true });
-      if (state.view === 'channel') loadChannel(true);
+      if (state.view === 'channel') loadChannel(true, { refreshAvatars: true });
     }
     function onVisibilityChange() {
       if (document.visibilityState === 'visible') autoRefreshOnResume();
