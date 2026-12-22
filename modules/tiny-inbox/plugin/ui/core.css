@@ -584,9 +584,9 @@ kbd { font-family: var(--mono); font-size: var(--fs-xs); line-height: 1; color: 
   box-shadow: var(--sh-pop);
 }
 .tools .ibtn { width: var(--h-sm); height: var(--h-sm); border-radius: var(--r-pill); }
-.msg.in.hot .tools, .msg.in.menu-on .tools { display: flex; animation: ti-fade var(--t1) var(--out); }
+.msg.hot .tools, .msg.menu-on .tools { display: flex; animation: ti-fade var(--t1) var(--out); }
 .pop:has(.pickbar) .msg .tools { display: none; }
-.pop[data-act="select"] .msg.in { cursor: pointer; }
+.pop[data-act="select"] .msg:not([data-sub="1"]) { cursor: pointer; }
 .msg.picked .bubble, .msg.picked .card, .msg.picked .file {
   background: var(--info-soft);
   box-shadow: inset 0 0 0 1.5px var(--info), var(--sh-bubble);
@@ -1317,5 +1317,5 @@ button.lg:hover .lg-q { color: var(--ink); }
   .pop, .pop *, .pulse-bars i { animation-duration: .01s; transition-duration: .01s; }
 }
 
-/* 避开窗口顶部拖拽区，确保顶栏按钮全区域响应 */
-:host, .pop, .topbar, .pop button { -webkit-app-region: no-drag; }
+/* 避开窗口顶部拖拽区，确保弹窗顶栏按钮全区域响应（切勿给全屏 :host 设 no-drag，否则会吞掉整个宿主窗口的标题栏拖拽与双击放大） */
+.pop, .topbar, .pop button, .lightbox { -webkit-app-region: no-drag; }
