@@ -3668,7 +3668,7 @@
                 </div>
                 <p class="h-help">${dm.externalChanged
                   ? '检测到该文件在你编辑期间已被外部修改，点击确认写入将进入冲突处理（可选择强制覆盖或重新加载外部最新版）。'
-                  : '确认后将携带 <code class="h-code">expected_mtime_ns</code> 写入磁盘；若期间被外部修改将自动拦截冲突。'}</p>
+                  : '确认后将自动校验文件版本并写入磁盘；若编辑期间被外部修改将拦截冲突并提示确认。'}</p>
                 <div class="h-dialog__foot">
                   <button type="button" class="h-btn h-btn--soft" data-action="close_diff_modal" ${dm.saving ? 'disabled' : ''}>取消</button>
                   <button type="button" class="h-btn h-btn--ink" data-action="confirm_diff_save" ${dm.saving ? 'disabled' : ''}>${dm.saving ? '写入中…' : '确认写入磁盘'}</button>

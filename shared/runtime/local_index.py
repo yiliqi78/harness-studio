@@ -687,34 +687,48 @@ class LocalSearchIndex:
         self.workspace = resolve_workspace(workspace_dir)
         self.workspace_key = workspace_namespace(self.workspace)
         self.db_file = cache_db_path(cache_dir)
-        self.sync_lock_file = self.db_file.parent / f"sync-{self.workspace_key}.lock"
+        self.db_lock_file = self.db_file.parent / f"{self.db_file.name}.lock"
         self.hub_db = Path(hub_db).expanduser() if hub_db is not None else default_hub_db()
         self.pack_db = Path(pack_db).expanduser() if pack_db is not None else default_pack_db()
         self._force_fts_mode = force_fts_mode
         self.fts_mode = self._init_schema()
 
     @contextmanager
-    def _workspace_sync_lock(self) -> Iterator[None]:
-        """Workspace-scoped single-writer lock across threads and processes (snapshot -> commit)."""
-        tlock = _get_sync_thread_lock(str(self.sync_lock_file))
+    def _db_write_lock(self, *, timeout_sec: float = 120.0) -> Iterator[None]:
+        """DB-file-scoped single-writer lock across all workspaces, threads, and processes.
+
+        Covers schema initialization/recovery and sync snapshot -> commit so concurrent
+        syncs or corrupt-cache self-healing across multiple workspaces sharing local-index.db
+        never race or unlink an active writer's database.
+        """
+        self.db_lock_file.parent.mkdir(parents=True, exist_ok=True)
+        lock_key = os.path.normcase(str(self.db_lock_file.resolve()))
+        tlock = _get_sync_thread_lock(lock_key)
         tlock.acquire()
         fd: int | None = None
         locked_posix = False
         locked_win = False
         try:
-            self.sync_lock_file.parent.mkdir(parents=True, exist_ok=True)
             open_flags = os.O_CREAT | os.O_RDWR | getattr(os, "O_NOFOLLOW", 0)
-            fd = os.open(str(self.sync_lock_file), open_flags, 0o600)
+            fd = os.open(str(self.db_lock_file), open_flags, 0o600)
             if fcntl is not None:
                 fcntl.flock(fd, fcntl.LOCK_EX)
                 locked_posix = True
             elif msvcrt is not None:
-                os.lseek(fd, 0, os.SEEK_SET)
-                if os.fstat(fd).st_size == 0:
-                    os.write(fd, b"0")
+                # Lock byte 0 BEFORE any I/O (Windows allows locking beyond EOF) and retry
+                # finite LK_LOCK contention windows synchronously up to timeout_sec.
+                deadline = time.monotonic() + max(1.0, float(timeout_sec))
+                while True:
                     os.lseek(fd, 0, os.SEEK_SET)
-                msvcrt.locking(fd, msvcrt.LK_LOCK, 1)
-                locked_win = True
+                    try:
+                        msvcrt.locking(fd, msvcrt.LK_LOCK, 1)
+                        locked_win = True
+                        break
+                    except OSError as exc:
+                        if exc.errno in (errno.EACCES, errno.EDEADLK) and time.monotonic() < deadline:
+                            time.sleep(0.05)
+                            continue
+                        raise
             yield
         finally:
             if fd is not None:
@@ -751,12 +765,7 @@ class LocalSearchIndex:
             except OSError:
                 pass
 
-    def _reset_corrupt_cache(self) -> None:
-        self._unlink_cache_files()
-        self.fts_mode = self._init_schema(_allow_reset=False)
-
-    def _init_schema(self, *, _allow_reset: bool = True) -> str:
-        # Fast lock-free read check when DB already matches current schema & FTS mode
+    def _fast_schema_mode(self) -> str | None:
         try:
             if self.db_file.stat().st_size > 0:
                 with self._connect() as conn:
@@ -775,6 +784,48 @@ class LocalSearchIndex:
                         return cur_mode
         except (OSError, sqlite3.Error):
             pass
+        return None
+
+    def _db_is_intact(self) -> bool:
+        try:
+            if self.db_file.stat().st_size == 0:
+                return False
+            with self._connect() as conn:
+                qc = conn.execute("PRAGMA quick_check(1)").fetchone()
+                if not qc or str(qc[0]).lower() != "ok":
+                    return False
+                rows = {
+                    str(r["key"]): str(r["value"])
+                    for r in conn.execute(
+                        "SELECT key, value FROM index_meta WHERE key IN ('schema_version', 'fts_mode')"
+                    ).fetchall()
+                }
+                return (
+                    rows.get("schema_version") == str(SCHEMA_VERSION)
+                    and rows.get("fts_mode") in VALID_FTS_MODES
+                )
+        except (OSError, sqlite3.Error):
+            return False
+
+    def _reset_corrupt_cache(self, *, check_intact_first: bool = False) -> None:
+        """Unlink and rebuild corrupt cache DB; caller MUST hold _db_write_lock()."""
+        if check_intact_first and self._db_is_intact():
+            cur_mode = self._fast_schema_mode()
+            if cur_mode is not None:
+                self.fts_mode = cur_mode
+                return
+        self._unlink_cache_files()
+        self.fts_mode = self._init_schema(_allow_reset=False, _holding_lock=True)
+
+    def _init_schema(self, *, _allow_reset: bool = True, _holding_lock: bool = False) -> str:
+        # Fast lock-free read check when DB already matches current schema & FTS mode
+        fast_mode = self._fast_schema_mode()
+        if fast_mode is not None:
+            return fast_mode
+
+        if not _holding_lock:
+            with self._db_write_lock():
+                return self._init_schema(_allow_reset=_allow_reset, _holding_lock=True)
 
         try:
             with self._connect() as conn:
@@ -853,7 +904,7 @@ class LocalSearchIndex:
         except sqlite3.DatabaseError as exc:
             if _allow_reset and _is_corrupt_sqlite_error(exc):
                 self._unlink_cache_files()
-                return self._init_schema(_allow_reset=False)
+                return self._init_schema(_allow_reset=False, _holding_lock=True)
             raise
         try:
             self.db_file.chmod(0o600)
@@ -920,7 +971,7 @@ class LocalSearchIndex:
         _allow_reset: bool = True,
     ) -> dict[str, Any]:
         """Incrementally sync workspace files and hub.db/pack.db records into local-index.db."""
-        with self._workspace_sync_lock():
+        with self._db_write_lock():
             cur_force = force
             cur_age = max_age_sec
             attempts = 2 if _allow_reset else 1
@@ -1121,8 +1172,8 @@ class LocalSearchIndex:
                 return self._collect_stats(conn)
         except sqlite3.DatabaseError as exc:
             if _allow_reset and _is_corrupt_sqlite_error(exc):
-                with self._workspace_sync_lock():
-                    self._reset_corrupt_cache()
+                with self._db_write_lock():
+                    self._reset_corrupt_cache(check_intact_first=True)
                 return self.stats(_allow_reset=False)
             raise
 
@@ -1254,8 +1305,8 @@ class LocalSearchIndex:
                     rows = sorted(candidates, key=_rank, reverse=True)[:clamped_limit]
         except sqlite3.DatabaseError as exc:
             if _allow_reset and _is_corrupt_sqlite_error(exc):
-                with self._workspace_sync_lock():
-                    self._reset_corrupt_cache()
+                with self._db_write_lock():
+                    self._reset_corrupt_cache(check_intact_first=True)
                 if auto_sync:
                     self.sync(force=True, max_age_sec=0.0, _allow_reset=False)
                 return self.search(
