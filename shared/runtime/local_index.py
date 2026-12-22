@@ -786,31 +786,38 @@ class LocalSearchIndex:
             pass
         return None
 
-    def _db_is_intact(self) -> bool:
+    def _intact_schema_mode(self) -> str | None:
+        """Verify physical DB integrity, schema metadata, and FTS5 shadow-table integrity."""
         try:
             if self.db_file.stat().st_size == 0:
-                return False
+                return None
             with self._connect() as conn:
                 qc = conn.execute("PRAGMA quick_check(1)").fetchone()
                 if not qc or str(qc[0]).lower() != "ok":
-                    return False
+                    return None
                 rows = {
                     str(r["key"]): str(r["value"])
                     for r in conn.execute(
                         "SELECT key, value FROM index_meta WHERE key IN ('schema_version', 'fts_mode')"
                     ).fetchall()
                 }
-                return (
+                cur_mode = rows.get("fts_mode")
+                if not (
                     rows.get("schema_version") == str(SCHEMA_VERSION)
-                    and rows.get("fts_mode") in VALID_FTS_MODES
-                )
+                    and cur_mode in VALID_FTS_MODES
+                    and (self._force_fts_mode is None or cur_mode == self._force_fts_mode)
+                ):
+                    return None
+                if cur_mode == "trigram":
+                    conn.execute("INSERT INTO docs_fts(docs_fts) VALUES('integrity-check')")
+                return cur_mode
         except (OSError, sqlite3.Error):
-            return False
+            return None
 
     def _reset_corrupt_cache(self, *, check_intact_first: bool = False) -> None:
         """Unlink and rebuild corrupt cache DB; caller MUST hold _db_write_lock()."""
-        if check_intact_first and self._db_is_intact():
-            cur_mode = self._fast_schema_mode()
+        if check_intact_first:
+            cur_mode = self._intact_schema_mode()
             if cur_mode is not None:
                 self.fts_mode = cur_mode
                 return

@@ -559,7 +559,7 @@ class TestLocalSearchIndex(unittest.TestCase):
         self.assertEqual(t1_err, [])
         self.assertEqual(t2_err, [])
         self.assertEqual(order, ["t1_done", "t2_done"])
-        # Because _workspace_sync_lock serializes snapshot -> commit, t2 runs after t1 and wins cleanly
+        # Because _db_write_lock serializes snapshot -> commit, t2 runs after t1 and wins cleanly
         self.assertEqual(len(idx1.search("CONCURRENT_NEWER_EDIT", auto_sync=False)["items"]), 1)
         self.assertEqual(idx1.search("OLD_CONCURRENT_TOKEN", auto_sync=False)["items"], [])
 
@@ -815,8 +815,25 @@ class TestMemoryHealthAndDiff(unittest.TestCase):
             self.assertTrue(res2["ok"])
             self.assertEqual(len(res2["items"]), 1)
 
-            # 3. Non-UTF-8 (surrogateescape) path filtered out cleanly in _iter_workspace_files
+            # 2b. Healthy DB skips unlink when check_intact_first=True
             from unittest import mock
+
+            with mock.patch.object(idx, "_unlink_cache_files") as mock_unlink:
+                with idx._db_write_lock():
+                    idx._reset_corrupt_cache(check_intact_first=True)
+            mock_unlink.assert_not_called()
+
+            # 2c. FTS5 logical corruption (quick_check='ok' but docs_fts_data malformed) still self-heals
+            if idx.fts_mode == "trigram":
+                raw_conn = sqlite3.connect(str(db_file))
+                raw_conn.execute("UPDATE docs_fts_data SET block = X'ff' WHERE id = 1")
+                raw_conn.commit()
+                raw_conn.close()
+                res3 = idx.search("PHOENIX_CACHE_OK", auto_sync=True)
+                self.assertTrue(res3["ok"])
+                self.assertEqual(len(res3["items"]), 1)
+
+            # 3. Non-UTF-8 (surrogateescape) path filtered out cleanly in _iter_workspace_files
 
             fake_walk = [
                 (str(ws), ["bad\udcffdir"], ["guide.md", "bad\udcff.md"]),
