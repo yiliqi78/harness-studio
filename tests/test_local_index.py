@@ -823,15 +823,16 @@ class TestMemoryHealthAndDiff(unittest.TestCase):
                     idx._reset_corrupt_cache(check_intact_first=True)
             mock_unlink.assert_not_called()
 
-            # 2c. FTS5 logical corruption (quick_check='ok' but docs_fts_data malformed) still self-heals
+            # 2c. FTS5 logical corruption (quick_check='ok', including empty averages record block=X'') still self-heals
             if idx.fts_mode == "trigram":
-                raw_conn = sqlite3.connect(str(db_file))
-                raw_conn.execute("UPDATE docs_fts_data SET block = X'ff' WHERE id = 1")
-                raw_conn.commit()
-                raw_conn.close()
-                res3 = idx.search("PHOENIX_CACHE_OK", auto_sync=True)
-                self.assertTrue(res3["ok"])
-                self.assertEqual(len(res3["items"]), 1)
+                for corrupt_blob in ("X'ff'", "X''"):
+                    raw_conn = sqlite3.connect(str(db_file))
+                    raw_conn.execute(f"UPDATE docs_fts_data SET block = {corrupt_blob} WHERE id = 1")
+                    raw_conn.commit()
+                    raw_conn.close()
+                    res3 = idx.search("PHOENIX_CACHE_OK", auto_sync=True)
+                    self.assertTrue(res3["ok"])
+                    self.assertEqual(len(res3["items"]), 1)
 
             # 3. Non-UTF-8 (surrogateescape) path filtered out cleanly in _iter_workspace_files
 

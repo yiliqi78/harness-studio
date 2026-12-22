@@ -809,7 +809,7 @@ class LocalSearchIndex:
                 ):
                     return None
                 if cur_mode == "trigram":
-                    conn.execute("INSERT INTO docs_fts(docs_fts) VALUES('integrity-check')")
+                    conn.execute("INSERT INTO docs_fts(docs_fts, rank) VALUES('integrity-check', 1)")
                 return cur_mode
         except (OSError, sqlite3.Error):
             return None
