@@ -72,8 +72,23 @@
   /* ───────── 跟随宿主皮肤 ───────── */
   function isHostDark() {
     const html = document.documentElement;
-    if (html.classList.contains('dark') || html.getAttribute('data-theme') === 'dark') return true;
-    if (html.classList.contains('light') || html.getAttribute('data-theme') === 'light') return false;
+    const body = document.body;
+    const isDarkEl = (el) => Boolean(el && (
+      el.classList.contains('dark') ||
+      el.classList.contains('dark-theme') ||
+      el.classList.contains('theme-dark') ||
+      el.classList.contains('vscode-dark') ||
+      el.getAttribute('data-theme') === 'dark'
+    ));
+    const isLightEl = (el) => Boolean(el && (
+      el.classList.contains('light') ||
+      el.classList.contains('light-theme') ||
+      el.classList.contains('theme-light') ||
+      el.classList.contains('vscode-light') ||
+      el.getAttribute('data-theme') === 'light'
+    ));
+    if (isDarkEl(body) || isDarkEl(html)) return true;
+    if (isLightEl(body) || isLightEl(html)) return false;
     try {
       const fm = getComputedStyle(document.body).color.match(/[\d.]+/g);
       if (fm && fm.length >= 3) return 0.2126 * Number(fm[0]) + 0.7152 * Number(fm[1]) + 0.0722 * Number(fm[2]) > 145;
@@ -183,7 +198,7 @@
 
     const existing = document.querySelector(`[data-testid="${NAV_TEST_ID}"]`);
     if (existing && existing.parentElement === navContainer && existing === navBtn) {
-      // 节点已稳定挂载在侧栏容器内时不再反复搬运，避免与其他插件的锚点规则形成死循环跳动
+      // 节点已稳定挂载在侧栏容器内时不再反复搬运，避免与其他插件锚点规则形成死循环跳动
       updateNavBadge();
       return;
     }

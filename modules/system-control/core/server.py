@@ -115,23 +115,46 @@ class HarnessControlServer:
             def log_message(self, fmt: str, *args: Any) -> None:
                 return
 
+            def _cors_origin(self) -> str | None:
+                origin = (self.headers.get("Origin") or "").strip()
+                if not origin:
+                    return None
+                if origin == "null":
+                    return "null"
+                if origin.startswith((
+                    "http://127.0.0.1:",
+                    "http://127.0.0.1",
+                    "http://localhost:",
+                    "http://localhost",
+                    "http://[::1]:",
+                    "vscode-webview://",
+                    "app://",
+                    "file://",
+                )):
+                    return origin
+                return None
+
+            def _send_cors_headers(self) -> None:
+                allowed = self._cors_origin()
+                if allowed:
+                    self.send_header("Access-Control-Allow-Origin", allowed)
+                    self.send_header("Vary", "Origin")
+                self.send_header("Access-Control-Allow-Headers", "Content-Type, X-Harness-Token")
+                self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+
             def _send_json(self, data: dict[str, Any], code: int = 200) -> None:
                 raw = json.dumps(data, ensure_ascii=False).encode("utf-8")
                 self.send_response(code)
                 self.send_header("Content-Type", "application/json; charset=utf-8")
                 self.send_header("Content-Length", str(len(raw)))
                 self.send_header("Cache-Control", "no-store")
-                self.send_header("Access-Control-Allow-Origin", "*")
-                self.send_header("Access-Control-Allow-Headers", "Content-Type, X-Harness-Token")
-                self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+                self._send_cors_headers()
                 self.end_headers()
                 self.wfile.write(raw)
 
             def do_OPTIONS(self) -> None:
                 self.send_response(204)
-                self.send_header("Access-Control-Allow-Origin", "*")
-                self.send_header("Access-Control-Allow-Headers", "Content-Type, X-Harness-Token")
-                self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+                self._send_cors_headers()
                 self.end_headers()
 
             def _send_file(self, path, content_type: str) -> None:

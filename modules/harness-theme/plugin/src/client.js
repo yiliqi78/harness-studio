@@ -182,6 +182,7 @@
     removeStyle(BRIDGE_STYLE_ID);
     const brand = document.getElementById(BRAND_ID);
     if (brand && brand.parentNode) brand.parentNode.removeChild(brand);
+    restoreNewConversationIcon();
     if (!keepDock) {
       const dock = document.getElementById(DOCK_ID);
       if (dock && dock.parentNode) dock.parentNode.removeChild(dock);
@@ -390,6 +391,51 @@
     brand.appendChild(left);
     brand.appendChild(actions);
     host.insertBefore(brand, navWrap);
+  }
+
+  function makeComposeIcon() {
+    // 视觉规范库 icons.js -> compose (lucide/square-pen，16px 线宽 1.9 + 双层淡填充)
+    return svgNode('svg', {
+      class: 'h-i ht-new-conv-icon',
+      viewBox: '0 0 24 24',
+      width: '16',
+      height: '16',
+      fill: 'none',
+      stroke: 'currentColor',
+      'stroke-width': '1.9',
+      'stroke-linecap': 'round',
+      'stroke-linejoin': 'round',
+      'aria-hidden': 'true',
+    }, [
+      svgNode('g', {
+        class: 'h-i__f',
+        stroke: 'none',
+        style: 'fill:var(--icon-tint,currentColor);opacity:var(--icon-fill,.16)',
+      }, [
+        svgNode('path', {
+          d: 'M18.375 2.625a1 1 0 0 1 3 3l-9.013 9.014a2 2 0 0 1 -0.853 0.505l-2.873 0.84a0.5 0.5 0 0 1 -0.62 -0.62l0.84 -2.873a2 2 0 0 1 0.506 -0.852z',
+        }),
+      ]),
+      svgNode('path', { d: 'M12 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7' }),
+      svgNode('path', { d: 'M18.375 2.625a1 1 0 0 1 3 3l-9.013 9.014a2 2 0 0 1-.853.505l-2.873.84a.5.5 0 0 1-.62-.62l.84-2.873a2 2 0 0 1 .506-.852z' }),
+    ]);
+  }
+
+  function mountNewConversationIcon() {
+    const btn = document.querySelector('[data-testid="new-conversation-button"]');
+    if (!btn) return;
+    if (btn.querySelector('svg.ht-new-conv-icon')) return;
+    const origSvg = btn.querySelector('svg:not(.ht-new-conv-icon)');
+    if (!origSvg || !origSvg.parentElement) return;
+    origSvg.setAttribute('data-ht-orig-icon', '1');
+    origSvg.parentElement.insertBefore(makeComposeIcon(), origSvg);
+  }
+
+  function restoreNewConversationIcon() {
+    const btn = document.querySelector('[data-testid="new-conversation-button"]');
+    if (!btn) return;
+    btn.querySelectorAll('svg.ht-new-conv-icon').forEach((el) => el.remove());
+    btn.querySelectorAll('svg[data-ht-orig-icon="1"]').forEach((el) => el.removeAttribute('data-ht-orig-icon'));
   }
 
   function teardownExternalEngine() {
@@ -641,6 +687,7 @@
         body.setAttribute('data-palette', eff.legacyPalette);
       }
       mountSuiteBrandHeader();
+      mountNewConversationIcon();
       mountSuiteSidebarDock(eff);
     } else if (eff.family === 'archive') {
       teardownSuiteHost();
@@ -843,6 +890,7 @@
       const eff = Bus.getEffective('host');
       if (eff.active && eff.family === 'suite') {
         if (!document.getElementById(BRAND_ID)) mountSuiteBrandHeader();
+        mountNewConversationIcon();
       } else {
         const fam = eff.active ? eff.family : 'native';
         const btn = document.getElementById(FLOAT_NAV_BTN_ID);

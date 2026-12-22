@@ -1,4 +1,5 @@
 /* Praise Me（超级小熊 · 我厉害吧）全局精修样式 — Harness UI 视觉规范 */
+:host { pointer-events: none; }
 :host, .pm-root {
   box-sizing: border-box;
 }
@@ -8,12 +9,14 @@
 /* 主悬浮壳体（严格使用 --z-bear） */
 .pm-shell {
   position: fixed;
+  pointer-events: auto;
   z-index: var(--z-bear);
   display: flex;
   flex-direction: column;
   overflow: hidden;
   animation: pm-pop-in var(--t2) var(--out);
 }
+.pm-shell, .pm-dragbar, .pm-rz, .pm-shell button { -webkit-app-region: no-drag; }
 .pm-shell.dragging, .pm-shell.resizing { user-select: none; }
 .pm-shell[data-auto-height="1"] .pm-scroll,
 .pm-shell[data-auto-height="1"] .pm-body { flex: 0 1 auto; min-height: 0; }
@@ -30,10 +33,17 @@
   100% { transform: scale(1); }
 }
 
-/* 缩放手柄（右边/底边隐形拖区，右下角用规范 .h-panel__grip） */
-.pm-rz { position: absolute; z-index: 6; }
-.pm-rz-e { top: var(--s-4); right: 0; bottom: var(--s-4); width: var(--s-2); cursor: ew-resize; }
-.pm-rz-s { left: var(--s-4); right: var(--s-4); bottom: 0; height: var(--s-2); cursor: ns-resize; }
+/* 缩放手柄（右边/底边隐形拖区，右下角 24x24 热区包裹规范 .h-panel__grip） */
+.pm-rz {
+  position: absolute;
+  z-index: 45;
+  pointer-events: auto;
+  touch-action: none;
+  user-select: none;
+}
+.pm-rz-e { top: var(--s-4); right: 0; bottom: 24px; width: var(--s-2); cursor: ew-resize; }
+.pm-rz-s { left: var(--s-4); right: 24px; bottom: 0; height: var(--s-2); cursor: ns-resize; }
+.pm-rz-se { right: 0; bottom: 0; width: 24px; height: 24px; cursor: nwse-resize; }
 
 /* 顶栏 */
 .pm-dragbar { cursor: grab; user-select: none; flex: none; }

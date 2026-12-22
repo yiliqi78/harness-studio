@@ -47,25 +47,67 @@ def _file_kb(p: Path) -> float:
     return round(p.stat().st_size / 1024, 1) if p.exists() else 0.0
 
 
-def _check_entry_size() -> dict[str, Any]:
-    agents_kb = _file_kb(paths.workspace() / "AGENTS.md")
-    gemini_kb = _file_kb(HOME / ".gemini" / "config" / "GEMINI.md")
-    mx = max(agents_kb, gemini_kb)
-    if mx > 25:
+def _check_entry_size(profile: dict[str, Any] | None = None) -> dict[str, Any]:
+    prof = profile or {}
+    ws_warn = float(prof.get("workspace_entry_warn_kb") or 12.0)
+    ws_fail = float(prof.get("workspace_entry_fail_kb") or 18.0)
+    gl_warn = float(prof.get("global_rule_warn_kb") or 8.0)
+    gl_fail = float(prof.get("global_rule_fail_kb") or 12.0)
+
+    ws_agents = paths.workspace() / "AGENTS.md"
+    agents_kb = _file_kb(ws_agents)
+    global_targets: list[tuple[str, Path]] = [
+        ("GEMINI", HOME / ".gemini" / "config" / "GEMINI.md"),
+        ("CLAUDE", HOME / ".claude" / "CLAUDE.md"),
+        ("Codex", HOME / ".codex" / "AGENTS.md"),
+    ]
+    parts = [f"AGENTS {agents_kb} KB"]
+    over_fail: list[str] = []
+    over_warn: list[str] = []
+    if agents_kb > ws_fail:
+        over_fail.append(f"AGENTS.md({agents_kb}KB>{ws_fail:.0f}KB)")
+    elif agents_kb > ws_warn:
+        over_warn.append(f"AGENTS.md({agents_kb}KB>{ws_warn:.0f}KB)")
+
+    for label, p in global_targets:
+        if not p.exists():
+            continue
+        kb = _file_kb(p)
+        parts.append(f"{label} {kb} KB")
+        if kb > gl_fail:
+            over_fail.append(f"{label}({kb}KB>{gl_fail:.0f}KB)")
+        elif kb > gl_warn:
+            over_warn.append(f"{label}({kb}KB>{gl_warn:.0f}KB)")
+
+    if over_fail:
         st = "FAIL"
-    elif mx > 15:
+    elif over_warn:
         st = "WARN"
     else:
         st = "PASS"
+
+    detail_parts = []
+    if over_fail:
+        detail_parts.append("超红线：" + "、".join(over_fail))
+    if over_warn:
+        detail_parts.append("超警戒：" + "、".join(over_warn))
+    if not detail_parts:
+        detail_parts.append(
+            f"工作区入口 ≤ {ws_warn:.0f} KB、全局规则单文件 ≤ {gl_warn:.0f} KB，处于低熵健康区间"
+        )
+    else:
+        detail_parts.append(
+            f"阈值：全局规则 >{gl_fail:.0f} KB 红灯 / >{gl_warn:.0f} KB 警告，工作区入口 >{ws_fail:.0f} KB 红灯"
+        )
     return {
         "id": "entry-size",
         "num": 1,
         "dim": "上下文负载",
-        "name": "常驻入口体积",
+        "name": "常驻入口与全局规则体积",
         "status": st,
-        "reading": f"AGENTS {agents_kb} KB / GEMINI {gemini_kb} KB",
-        "detail": "单文件 15 KB 内为健康，超过 25 KB 易触发截断或规则忽略。",
-        "target": "当前工作区/AGENTS.md & ~/.gemini/config/GEMINI.md",
+        "reading": " / ".join(parts),
+        "detail": "；".join(detail_parts) + "。",
+        "target": "当前工作区/AGENTS.md & GEMINI/CLAUDE/Codex 全局规则",
     }
 
 
@@ -229,6 +271,51 @@ def _check_hooks_effective(profile: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def _inspect_codex_automations(profile: dict[str, Any]) -> tuple[int, list[str], list[str]]:
+    """只读检查 ~/.codex/automations 中的活跃任务与关键任务状态。"""
+    auto_root = HOME / ".codex" / "automations"
+    if not auto_root.is_dir():
+        return 0, [], []
+    critical = {
+        str(k).strip().lower()
+        for k in (profile.get("critical_automations") or ["context"])
+        if str(k).strip()
+    }
+    active_count = 0
+    failed: list[str] = []
+    warnings: list[str] = []
+    found_ids: set[str] = set()
+    for toml_path in sorted(auto_root.glob("*/automation.toml")):
+        aid = toml_path.parent.name
+        try:
+            text = toml_path.read_text(encoding="utf-8", errors="ignore")
+        except OSError:
+            continue
+        m_id = re.search(r'^id\s*=\s*"([^"]+)"', text, re.M)
+        if m_id:
+            aid = m_id.group(1).strip()
+        m_st = re.search(r'^status\s*=\s*"([^"]+)"', text, re.M)
+        status = (m_st.group(1).strip().upper() if m_st else "UNKNOWN")
+        found_ids.add(aid.lower())
+        if status == "ACTIVE":
+            active_count += 1
+        elif aid.lower() in critical:
+            failed.append(f"Codex任务 {aid} 未激活({status})")
+
+    # 若 context 心跳任务存在且配置了工作区运行审计目录，核查最近 48h 产出活性
+    if "context" in found_ids and "context" in critical:
+        audit_dir = paths.agents_dir() / "_机制" / "运行审计"
+        if audit_dir.is_dir():
+            checks = sorted(audit_dir.glob("*_来源检查.md"), key=lambda p: p.stat().st_mtime, reverse=True)
+            if checks:
+                age_h = round((time.time() - checks[0].stat().st_mtime) / 3600, 1)
+                if age_h > 48:
+                    failed.append(f"Codex任务 context 产出已停更 {age_h}h")
+                elif age_h > 30:
+                    warnings.append(f"Codex任务 context 产出距今 {age_h}h")
+    return active_count, failed, warnings
+
+
 def _check_launchagents(profile: dict[str, Any]) -> dict[str, Any]:
     if sys.platform != "darwin":
         return _skip_item(
@@ -240,7 +327,9 @@ def _check_launchagents(profile: dict[str, Any]) -> dict[str, Any]:
             detail="Harness Studio 跨平台由统一调度器托管模块进程，无需 macOS launchd。",
             target="Harness Studio Orchestrator",
         )
-    keywords = tuple(str(k).lower() for k in (profile.get("launchagent_keywords") or []) if str(k).strip())
+    base_kw = [str(k).lower() for k in (profile.get("launchagent_keywords") or []) if str(k).strip()]
+    extra_kw = ["daily-brief", "dailysessionhub", "rolemanager", "mindpack", "praiseme", "tinyinbox", "aggregate"]
+    keywords = tuple(dict.fromkeys(base_kw + extra_kw))
     la_dir = HOME / "Library" / "LaunchAgents"
     plists = sorted(
         p for p in la_dir.glob("*.plist")
@@ -257,15 +346,19 @@ def _check_launchagents(profile: dict[str, Any]) -> dict[str, Any]:
             except ValueError:
                 exit_code = 0
             status_map[label] = (pid, exit_code)
-    failed = []
+    failed: list[str] = []
+    warnings: list[str] = []
     running = 0
     for p in plists:
         label = p.stem
+        prog_args: list[str] = []
         try:
             with p.open("rb") as f:
                 pl = plistlib.load(f)
                 if pl.get("Label"):
                     label = str(pl["Label"])
+                if isinstance(pl.get("ProgramArguments"), list):
+                    prog_args = [str(x) for x in pl["ProgramArguments"]]
         except Exception:
             pass
         pid, code = status_map.get(label, ("-", -1))
@@ -273,21 +366,38 @@ def _check_launchagents(profile: dict[str, Any]) -> dict[str, Any]:
             running += 1
         elif code not in (0, -1):
             failed.append(f"{label}(退出码 {code})")
-    st = "FAIL" if len(failed) >= 2 else ("WARN" if failed else "PASS")
+        # 核查脚本目标是否真实存在，捕获静默空转僵尸任务
+        for arg in prog_args:
+            if arg.startswith("/") and arg.endswith((".sh", ".py", ".mjs", ".js")) and not Path(arg).exists():
+                failed.append(f"{label}(目标脚本缺失: {Path(arg).name})")
+                break
+
+    auto_active, auto_failed, auto_warn = _inspect_codex_automations(profile)
+    failed.extend(auto_failed)
+    warnings.extend(auto_warn)
+
+    # 硬活性红灯：任一关键 LaunchAgent 非 0 退出、脚本缺失或关键自动化停摆即 FAIL
+    st = "FAIL" if failed else ("WARN" if warnings else "PASS")
+    auto_txt = f" · Codex自动化 {auto_active} 项活跃" if (HOME / ".codex" / "automations").is_dir() else ""
     reading = (
-        f"共 {len(plists)} 项 · {running} 项运行中 · {len(failed)} 项异常"
+        f"LaunchAgent {len(plists)} 项（{running} 运行中 · {len(failed)} 异常）{auto_txt}"
         if plists
-        else "由统一调度器托管 · 无异常 LaunchAgent"
+        else f"由统一调度器托管 · {len(failed)} 异常{auto_txt}"
     )
+    detail_parts = []
+    if failed:
+        detail_parts.append("硬红灯异常：" + "、".join(failed))
+    if warnings:
+        detail_parts.append("预警：" + "、".join(warnings))
     return {
         "id": "launchagents",
         "num": 5,
         "dim": "运行与自动化",
-        "name": "守护进程与定时任务",
+        "name": "守护进程与自动化活性",
         "status": st,
         "reading": reading,
-        "detail": ("离线异常项：" + "、".join(failed)) if failed else "相关后台服务与定时任务运行正常。",
-        "target": "~/Library/LaunchAgents/",
+        "detail": "；".join(detail_parts) + "。" if detail_parts else "关键守护进程与自动化任务均健康活跃。",
+        "target": "~/Library/LaunchAgents/ & ~/.codex/automations/",
     }
 
 
@@ -432,29 +542,80 @@ def _check_backup_coverage(profile: dict[str, Any]) -> dict[str, Any]:
 
 
 def _check_weekly_rhythm(profile: dict[str, Any]) -> dict[str, Any]:
+    now_ts = time.time()
     candidates = [str(p) for p in (profile.get("rhythm_paths") or []) if str(p).strip()]
     wk = find_first_existing(candidates, paths.workspace())
-    if wk is None:
+
+    brief_dir_raw = str(profile.get("daily_brief_dir") or "00_专注区/每日交接").strip()
+    brief_dir = resolve_user_path(brief_dir_raw, paths.workspace())
+    latest_brief: Path | None = None
+    if brief_dir.is_dir():
+        mds = [p for p in brief_dir.glob("*.md") if p.is_file() and not p.name.startswith(".")]
+        if mds:
+            latest_brief = max(mds, key=lambda p: p.stat().st_mtime)
+
+    board_dir = resolve_user_path(str(profile.get("board_dir") or paths.csv_files()["projects"].parent), paths.workspace())
+    proj_csv = board_dir / paths.csv_files()["projects"].name
+    has_proj = proj_csv.exists()
+
+    if wk is None and latest_brief is None and not has_proj:
         return _skip_item(
             num=10,
             item_id="weekly-rhythm",
             dim="节奏与迭代",
-            name="周节奏新鲜度",
-            reading="未配置周节奏文件",
-            detail=f"未在工作区发现周节奏文件，如需启用可在 {GLOBAL_PROFILE_PATH.name} 通过 rhythm_paths 指定路径。",
+            name="早晚盘与周节奏新鲜度",
+            reading="未配置早晚盘或周节奏文件",
+            detail=f"未在工作区发现每日交接、项目总表或周节奏文件，可在 {GLOBAL_PROFILE_PATH.name} 配置路径。",
             target=str(GLOBAL_PROFILE_PATH),
         )
-    days = round((time.time() - wk.stat().st_mtime) / 86400, 1)
-    st = "PASS" if days <= 3 else ("WARN" if days <= 7 else "FAIL")
+
+    level = 0  # 0=PASS, 1=WARN, 2=FAIL
+    reading_parts: list[str] = []
+    alerts: list[str] = []
+
+    if latest_brief is not None:
+        brief_h = round((now_ts - latest_brief.stat().st_mtime) / 3600, 1)
+        reading_parts.append(f"早晚盘 {brief_h}h 前")
+        if brief_h > 48:
+            level = max(level, 2)
+            alerts.append(f"每日交接({latest_brief.name})已 {brief_h}h 未更新(>48h 红灯)")
+        elif brief_h > 24:
+            level = max(level, 1)
+            alerts.append(f"每日交接已 {brief_h}h 未更新")
+    elif brief_dir.is_dir():
+        level = max(level, 2)
+        reading_parts.append("早晚盘空目录")
+        alerts.append("每日交接目录存在但无交接记录")
+
+    if has_proj:
+        proj_h = round((now_ts - proj_csv.stat().st_mtime) / 3600, 1)
+        reading_parts.append(f"项目总表 {proj_h}h 前")
+        if proj_h > 48:
+            level = max(level, 2)
+            alerts.append(f"01_项目总表.csv 已 {proj_h}h 未更新(>48h 红灯)")
+        elif proj_h > 36:
+            level = max(level, 1)
+            alerts.append(f"01_项目总表.csv 已 {proj_h}h 未更新")
+
+    if wk is not None:
+        days = round((now_ts - wk.stat().st_mtime) / 86400, 1)
+        reading_parts.append(f"周文件 {days} 天前")
+        if days > 7:
+            level = max(level, 2)
+            alerts.append(f"周节奏文件超 7 天未更新({days} 天)")
+        elif days > 3:
+            level = max(level, 1)
+
+    st = "FAIL" if level >= 2 else ("WARN" if level == 1 else "PASS")
     return {
         "id": "weekly-rhythm",
         "num": 10,
         "dim": "节奏与迭代",
-        "name": "周节奏新鲜度",
+        "name": "早晚盘与周节奏新鲜度",
         "status": st,
-        "reading": f"{days} 天前更新",
-        "detail": "3 天内有更新视为节奏同步。",
-        "target": str(wk),
+        "reading": " · ".join(reading_parts),
+        "detail": ("；".join(alerts) + "。") if alerts else "早晚盘、项目总表(≤48h)与周节奏(≤3天)均保持同步。",
+        "target": str(brief_dir if brief_dir.is_dir() else (wk or proj_csv)),
     }
 
 
@@ -513,15 +674,25 @@ def _check_backlog(board: dict[str, Any], profile: dict[str, Any]) -> dict[str, 
     pending = board["counts"]["pending"]
     testing = board["counts"]["testing"]
     total_open = pending + testing
-    st = "FAIL" if total_open >= 20 else ("WARN" if total_open >= 12 else "PASS")
+    if total_open > 10 or testing > 3:
+        st = "FAIL"
+    elif total_open >= 7 or testing >= 2:
+        st = "WARN"
+    else:
+        st = "PASS"
+    gate_msg = (
+        "已触发硬减法门禁（未闭环 > 10 条或待实测 > 3 条）：冻结新增一切 Harness 需求，先关单或裁剪。"
+        if st == "FAIL"
+        else "硬减法门禁：控制未闭环 ≤ 10 条、待新窗口实测 ≤ 3 条。"
+    )
     return {
         "id": "backlog",
         "num": 12,
         "dim": "节奏与迭代",
-        "name": "改进看板积压",
+        "name": "改进看板积压与门禁",
         "status": st,
-        "reading": f"待处理 {pending} 条 · 待实测 {testing} 条",
-        "detail": "建议每批实测项及时验收闭环，控制未闭环总数在 12 条以内。",
+        "reading": f"未闭环 {total_open} 条（待处理 {pending} · 待实测 {testing}）",
+        "detail": gate_msg,
         "target": str(issues_csv),
     }
 
@@ -577,7 +748,7 @@ def run_health_check(save_snapshot: bool = False, force_refresh: bool = False) -
     disabled = {str(x).strip() for x in (profile.get("disabled_checks") or []) if str(x).strip()}
     board = load_board_data()
     items = [
-        _check_entry_size(),
+        _check_entry_size(profile),
         _check_memory_freshness(profile),
         _check_roles_and_skills(),
         _check_hooks_effective(profile),

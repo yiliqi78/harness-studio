@@ -1221,8 +1221,8 @@
 }
 .dsh-todo-add-input::placeholder { color: var(--ink-4); }
 
-/* 避开窗口顶部拖拽区，确保顶栏按钮与嵌套图标全区域响应 */
-:host, .dsh-shell, .dsh-header, .dsh-shell button { -webkit-app-region: no-drag; }
+/* 避开窗口顶部拖拽区，确保顶栏按钮、缩放热区与嵌套图标全区域响应 */
+.dsh-shell, .dsh-header, .dsh-rz, .dsh-shell button { -webkit-app-region: no-drag; }
 [data-action="open-praise-me"] *, [data-action="open-mind-pack"] * { pointer-events: none; }
 
 /* ── 本地全文索引命中区（0 Token SQLite FTS5） ── */

@@ -13,26 +13,33 @@
   const SUPER_BRANCHES = [
     { plugin_id: 'system-control', name: '系统中控', shortName: '系统' },
     { plugin_id: 'tiny-inbox', name: '团队通讯', shortName: '团队' },
+    { plugin_id: 'ceo-console', name: 'CEO 中控', shortName: 'CEO' },
     { plugin_id: 'role-manager', name: '角色管理', shortName: '角色' },
     { plugin_id: 'daily-session-hub', name: '任务管理', shortName: '任务' },
     { plugin_id: 'mind-pack', name: '思维行囊', shortName: '行囊' },
+    { plugin_id: 'personality-workshop', name: '人格工坊', shortName: '人格' },
   ];
 
   const PLUGIN_NAMES = {
     'system-control': '系统中控',
     'tiny-inbox': '团队通讯',
+    'ceo-console': 'CEO 中控',
     'role-manager': '角色管理',
     'daily-session-hub': '任务管理',
+    'personality-workshop': '人格工坊',
     'mind-pack': '思维行囊',
+    'harness-issues-board': 'Harness 改进看板',
     'harness-studio': 'Harness Studio',
   };
 
   const PLUGIN_ICON_MAP = {
     'system-control': 'pulse',
     'tiny-inbox': 'chat',
+    'ceo-console': 'board',
     'role-manager': 'users',
     'daily-session-hub': 'ok-c',
     'mind-pack': 'inbox',
+    'personality-workshop': 'me',
     all: 'inbox',
   };
 
@@ -180,7 +187,7 @@
     root.setAttribute('data-palette', state.palette);
     window.HarnessUI.renderInto(root, `
       <div class="h-root h-glass h-glass--shell h-panel pm-shell" data-palette="${state.palette}" hidden role="dialog" aria-label="超级小熊">
-        <header class="h-panel__bar pm-dragbar" data-drag data-tip="按住可拖动位置">
+        <header class="h-panel__bar pm-dragbar" data-drag data-tip="按住可拖动位置，双击复位">
           <div class="h-panel__id pm-brand-wrap">
             <button type="button" class="h-mark h-mark--plain pm-avatar-hero" data-action="boing-hero" data-tip="戳一下超级小熊" aria-label="超级小熊">${makeSesameAvatarSvg('hero')}</button>
             <div class="pm-brand-text">
@@ -244,7 +251,7 @@
 
         <div class="pm-rz pm-rz-e" data-rz="e"></div>
         <div class="pm-rz pm-rz-s" data-rz="s"></div>
-        <div class="h-panel__grip" data-rz="se"></div>
+        <div class="pm-rz pm-rz-se" data-rz="se" aria-hidden="true"><span class="h-panel__grip"></span></div>
       </div>
       <div class="pm-toast-wrap" data-el="toast-wrap" hidden><div class="h-toast" data-el="toast"></div></div>
     `);
@@ -651,7 +658,7 @@
           <div class="pm-empty-wrap">
             <div class="pm-empty-avatar">${makeSesameAvatarSvg('empty')}</div>
             <p class="pm-empty-title">${esc(curName)}这段时间还没有新记录</p>
-            <p class="pm-empty-desc">用户在${esc(curName)}里发起任务并完成后，我会自动把成果整理到这里。</p>
+            <p class="pm-empty-desc">你在${esc(curName)}里发起任务并完成后，我会自动把成果整理到这里。</p>
             <button type="button" class="h-btn h-btn--soft" data-action="harvest-discover">拉取近 3 天记录</button>
           </div>
         `);
@@ -784,7 +791,7 @@
             kpiLines ? `\n【各插件统计】\n${kpiLines}` : '',
           ].filter(Boolean).join('\n')
         : [
-            '@@Harness产品经理 我是系统中控里的超级小熊，刚汇总完本周期所有插件的记录统计，请帮用户评估下一轮 Harness 优化重点：',
+            '@@Harness产品经理 我是系统中控里的超级小熊，刚汇总完本周期所有插件的记录统计，请帮你评估下一轮 Harness 优化重点：',
             '',
             kpiLines || '（正在汇总各插件数据）',
             '',
@@ -895,7 +902,7 @@
         heroAvatarEl.classList.remove('boing');
         void heroAvatarEl.offsetWidth;
         heroAvatarEl.classList.add('boing');
-        showToast('被用户戳了一下，好开心～');
+        showToast('被你戳了一下，好开心～');
       } else if (act === 'toggle-scope') {
         state.scopeAll = !state.scopeAll;
         await refreshEntries(false);
@@ -913,7 +920,7 @@
         if (res?.ok && res.entry) {
           const idx = state.entries.findIndex((x) => x.id === eid);
           if (idx >= 0) state.entries[idx] = res.entry;
-          state.patReplies[eid] = res.reply || '嘿嘿，谢谢用户夸奖！';
+          state.patReplies[eid] = res.reply || '嘿嘿，谢谢你夸奖！';
           state.boingIds.add(eid);
           setTimeout(() => state.boingIds.delete(eid), 520);
           render();
@@ -921,65 +928,94 @@
       }
     });
 
-    // Drag header (double-click resets to default adaptive position & height)
+    // Drag header & resize handles (window capture + mouse fallback + pointer capture)
+    const dragLifecycle = new AbortController();
     const head = root.querySelector('[data-drag]');
-    head.addEventListener('dblclick', (e) => {
-      if (e.target.closest('button, [data-action="boing-hero"]')) return;
-      state.rect = { x: 0, y: 0, w: state.isSuper ? 840 : 420, h: 600, userDragged: false, manualH: false };
-      positionNear(null, null);
-    });
-    head.addEventListener('pointerdown', (e) => {
-      if (e.button !== 0 || e.target.closest('button, [data-action="boing-hero"]')) return;
-      const sx = e.clientX;
-      const sy = e.clientY;
-      const ox = state.rect.x;
-      const oy = state.rect.y;
-      shell.classList.add('dragging');
-      const onMove = (ev) => {
-        state.rect.x = ox + (ev.clientX - sx);
-        state.rect.y = oy + (ev.clientY - sy);
-        state.rect.userDragged = true;
-        applyRect();
-      };
-      const onUp = () => {
-        shell.classList.remove('dragging');
-        window.removeEventListener('pointermove', onMove);
-        window.removeEventListener('pointerup', onUp);
-      };
-      window.addEventListener('pointermove', onMove);
-      window.addEventListener('pointerup', onUp);
-    });
+    if (head) {
+      head.addEventListener('dblclick', (e) => {
+        if (e.target.closest('button, [data-action="boing-hero"]')) return;
+        state.rect = { x: 0, y: 0, w: state.isSuper ? 840 : 420, h: 600, userDragged: false, manualH: false };
+        positionNear(null, null);
+      }, { signal: dragLifecycle.signal });
+    }
+    let activeGeomDrag = null;
+    function endGeomDrag(ev) {
+      if (!activeGeomDrag) return;
+      if (activeGeomDrag.isPointer && ev?.pointerId != null && activeGeomDrag.pid != null && ev.pointerId !== activeGeomDrag.pid) return;
+      const { ctrl, pid, isPointer } = activeGeomDrag;
+      activeGeomDrag = null;
+      ctrl.abort();
+      if (isPointer && pid != null && shell.hasPointerCapture?.(pid)) {
+        try { shell.releasePointerCapture(pid); } catch {}
+      }
+      shell.classList.remove('dragging', 'resizing');
+    }
 
-    // Resize handles
-    root.querySelectorAll('[data-rz]').forEach((handle) => {
-      handle.addEventListener('pointerdown', (e) => {
-        if (e.button !== 0) return;
-        e.preventDefault();
-        const dir = handle.getAttribute('data-rz');
-        const sx = e.clientX;
-        const sy = e.clientY;
-        const liveRect = shell.getBoundingClientRect();
-        const ow = liveRect.width || state.rect.w;
-        const oh = liveRect.height || state.rect.h;
+    function onWindowGeomStart(e) {
+      if (!state.open || activeGeomDrag || e.button !== 0 || e.isPrimary === false) return;
+      const path = typeof e.composedPath === 'function' ? e.composedPath() : [];
+      if (!path.includes(shell)) return;
+      const rawTarget = path[0] || e.target;
+      const target = rawTarget?.nodeType === 1 ? rawTarget : rawTarget?.parentElement;
+      if (!target) return;
+
+      const rzEl = target.closest?.('[data-rz]');
+      const dragEl = !rzEl && target.closest?.('[data-drag]');
+      let dir = '';
+      if (rzEl) {
+        dir = rzEl.getAttribute('data-rz') || 'se';
         shell.classList.add('resizing');
-        const onMove = (ev) => {
-          if (dir === 'e' || dir === 'se') state.rect.w = ow + (ev.clientX - sx);
+      } else if (dragEl && !target.closest?.('button, [data-action="boing-hero"], input, select, textarea, a')) {
+        dir = 'move';
+        shell.classList.add('dragging');
+      } else {
+        return;
+      }
+
+      e.preventDefault();
+      e.stopPropagation();
+      const isPointer = e.type === 'pointerdown';
+      const ctrl = new AbortController();
+      const opts = { capture: true, signal: ctrl.signal };
+      const sx = e.clientX, sy = e.clientY;
+      const liveRect = shell.getBoundingClientRect();
+      const ox = state.rect.x, oy = state.rect.y;
+      const ow = liveRect.width || state.rect.w;
+      const oh = liveRect.height || state.rect.h;
+      activeGeomDrag = { ctrl, pid: isPointer ? e.pointerId : null, isPointer };
+
+      const onMove = (ev) => {
+        if (!activeGeomDrag) return;
+        if (isPointer && activeGeomDrag.pid != null && ev.pointerId !== activeGeomDrag.pid) return;
+        const dx = ev.clientX - sx, dy = ev.clientY - sy;
+        if (dir === 'move') {
+          state.rect.x = ox + dx;
+          state.rect.y = oy + dy;
+          state.rect.userDragged = true;
+        } else {
+          if (dir === 'e' || dir === 'se') state.rect.w = ow + dx;
           if (dir === 's' || dir === 'se') {
-            state.rect.h = oh + (ev.clientY - sy);
+            state.rect.h = oh + dy;
             state.rect.manualH = true;
           }
           state.rect.userDragged = true;
-          applyRect();
-        };
-        const onUp = () => {
-          shell.classList.remove('resizing');
-          window.removeEventListener('pointermove', onMove);
-          window.removeEventListener('pointerup', onUp);
-        };
-        window.addEventListener('pointermove', onMove);
-        window.addEventListener('pointerup', onUp);
-      });
-    });
+        }
+        applyRect();
+      };
+
+      window.addEventListener(isPointer ? 'pointermove' : 'mousemove', onMove, opts);
+      window.addEventListener(isPointer ? 'pointerup' : 'mouseup', endGeomDrag, opts);
+      window.addEventListener('blur', endGeomDrag, { signal: ctrl.signal });
+      if (isPointer) {
+        window.addEventListener('pointercancel', endGeomDrag, opts);
+        shell.addEventListener('lostpointercapture', endGeomDrag, opts);
+        try { shell.setPointerCapture(e.pointerId); } catch {}
+      }
+    }
+
+    const capOpts = { capture: true, signal: dragLifecycle.signal };
+    window.addEventListener('pointerdown', onWindowGeomStart, capOpts);
+    window.addEventListener('mousedown', onWindowGeomStart, capOpts);
 
     function open(pluginId, anchorRect, hostRect) {
       const nextIsSuper = pluginId === 'system-control';
@@ -1039,9 +1075,10 @@
       lastAutoRefreshAt = now;
       refreshEntries(false);
     }
-    document.addEventListener('visibilitychange', () => {
+    function onVisibilityChange() {
       if (document.visibilityState === 'visible') autoRefreshOnResume();
-    });
+    }
+    document.addEventListener('visibilitychange', onVisibilityChange);
     window.addEventListener('focus', autoRefreshOnResume);
 
     return {
@@ -1058,6 +1095,12 @@
         if (state.open) render();
       },
       handleEscape,
+      destroy: () => {
+        endGeomDrag();
+        dragLifecycle.abort();
+        document.removeEventListener('visibilitychange', onVisibilityChange);
+        window.removeEventListener('focus', autoRefreshOnResume);
+      },
     };
   }
 

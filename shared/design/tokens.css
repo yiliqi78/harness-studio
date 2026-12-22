@@ -235,8 +235,7 @@
 [data-palette="night"] {
   --paper: #141619; --ink: #e7e8ec; --acc: #dfe1e6;
   --danger: #fe6c64; --success: #53d08b; --info: #71b1fe; --warning: #f8b74f;   /* 明度 .71 到 .82，彩度 .13 到 .18 */
-  --glass: 32, 35, 42; --shade: 0, 0, 0; --hi: .22;
-  --shell-g1: .86; --shell-g2: .94; --shell-blur: 24px;
+  --glass: 44, 47, 54; --shade: 0, 0, 0; --hi: .2;
   --hero: linear-gradient(180deg, #1f2227 0%, #17191d 100%);
   --ink-2: color-mix(in srgb, var(--ink) 83%, transparent);
   --ink-3: color-mix(in srgb, var(--ink) 71%, transparent);
