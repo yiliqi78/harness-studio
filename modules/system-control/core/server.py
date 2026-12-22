@@ -15,6 +15,7 @@ from urllib.parse import parse_qs, urlparse
 _SHARED_RUNTIME_DIR = Path(__file__).resolve().parents[3] / "shared" / "runtime"
 if str(_SHARED_RUNTIME_DIR) not in sys.path:
     sys.path.insert(0, str(_SHARED_RUNTIME_DIR))
+import local_index
 import theme_store
 
 from board_store import (
@@ -250,6 +251,17 @@ class HarnessControlServer:
                 if path == "/api/preview":
                     target = qs.get("path", [""])[0]
                     return self._send_json(preview_file(target))
+                if path == "/api/search":
+                    q_str = qs.get("q", [""])[0]
+                    scope = qs.get("scope", ["all"])[0]
+                    limit_raw = qs.get("limit", ["20"])[0]
+                    try:
+                        res = local_index.LocalSearchIndex(paths.workspace()).search(
+                            q_str, scope=scope, limit=limit_raw
+                        )
+                    except Exception as exc:
+                        return self._send_json({"ok": False, "error": f"本地索引异常：{type(exc).__name__}"}, 500)
+                    return self._send_json(res, 200 if res.get("ok") else 400)
                 if path == "/api/service-logs":
                     label = qs.get("label", [""])[0]
                     return self._send_json(read_service_logs(label))
@@ -309,6 +321,12 @@ class HarnessControlServer:
                     return self._send_json(paths.switch_workspace(body.get("workspaceDir")))
                 if path == "/api/file/save":
                     return self._send_json(save_file(str(body.get("path") or ""), str(body.get("content") or "")))
+                if path == "/api/search/reindex":
+                    try:
+                        res = local_index.LocalSearchIndex(paths.workspace()).sync(force=True)
+                    except Exception as exc:
+                        return self._send_json({"ok": False, "error": f"本地索引异常：{type(exc).__name__}"}, 500)
+                    return self._send_json(res, 200 if res.get("ok") else 400)
                 if path == "/api/skills/remove":
                     return self._send_json(
                         remove_skill_entry(

@@ -660,3 +660,12 @@
 .hc-score { flex-wrap: wrap; }
 .hc-score > h3 { flex: none; white-space: nowrap; }
 .hc-workspace { overflow-wrap: anywhere; }
+
+/* ── 本地全文秒搜高亮 ── */
+.hc-search-mark {
+  background: var(--warning-soft);
+  color: var(--ink);
+  padding: 0 var(--s-1);
+  border-radius: var(--r-xs);
+  font-weight: 600;
+}

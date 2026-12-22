@@ -1224,3 +1224,123 @@
 /* 避开窗口顶部拖拽区，确保顶栏按钮、缩放热区与嵌套图标全区域响应 */
 .dsh-shell, .dsh-header, .dsh-rz, .dsh-shell button { -webkit-app-region: no-drag; }
 [data-action="open-praise-me"] *, [data-action="open-mind-pack"] * { pointer-events: none; }
+
+/* ── 本地全文索引命中区（0 Token SQLite FTS5） ── */
+.dsh-local-search {
+  margin-top: var(--s-4);
+  padding: var(--s-3);
+  border-radius: var(--r-block);
+  background: var(--fill-1);
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-2);
+}
+.dsh-local-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s-2);
+}
+.dsh-local-title-wrap {
+  display: flex;
+  align-items: baseline;
+  gap: var(--s-2);
+  flex-wrap: wrap;
+  min-width: 0;
+}
+.dsh-local-title {
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  color: var(--ink);
+}
+.dsh-local-meta {
+  font-size: var(--fs-xs);
+  color: var(--ink-3);
+}
+.dsh-local-scopes {
+  display: flex;
+  gap: var(--s-1);
+  flex-wrap: wrap;
+}
+.dsh-local-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-2);
+}
+.dsh-local-hit {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: var(--s-1);
+  width: 100%;
+  min-width: 0;
+  overflow: hidden;
+  padding: var(--s-2) var(--s-3);
+  border: 0;
+  border-radius: var(--r-sm);
+  background: var(--surface);
+  box-shadow: var(--sh-card);
+  text-align: left;
+  cursor: pointer;
+  color: var(--ink);
+  transition: background var(--t1);
+}
+.dsh-local-hit:hover {
+  background: var(--raise);
+}
+.dsh-local-hit-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s-2);
+  width: 100%;
+  min-width: 0;
+}
+.dsh-local-hit-title {
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  color: var(--ink);
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.dsh-local-hit-tags {
+  display: inline-flex;
+  gap: var(--s-1);
+  flex: none;
+}
+.dsh-local-badge {
+  font-size: var(--fs-xs);
+  padding: 0 var(--s-2);
+  border-radius: var(--r-pill);
+  background: var(--fill-2);
+  color: var(--ink-2);
+}
+.dsh-local-hit-snip {
+  font-size: var(--fs-xs);
+  color: var(--ink-2);
+  line-height: 1.5;
+  word-break: break-word;
+}
+.dsh-local-hit-path {
+  font-family: var(--mono);
+  font-size: var(--fs-xs);
+  color: var(--ink-3);
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.dsh-local-empty {
+  font-size: var(--fs-xs);
+  color: var(--ink-3);
+  padding: var(--s-2) 0;
+}
+.dsh-search-mark {
+  background: var(--warning-soft);
+  color: var(--ink);
+  padding: 0 var(--s-1);
+  border-radius: var(--r-xs);
+  font-weight: 600;
+}

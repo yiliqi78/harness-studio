@@ -5,16 +5,26 @@
   const params = new URLSearchParams(window.location.search);
   const token = params.get('token') || '';
 
-  async function api(method, path, body) {
-    const res = await fetch(path, {
-      method,
-      headers: {
-        'X-Hub-Token': token,
-        ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}),
-      },
-      body: body !== undefined ? JSON.stringify(body) : undefined,
-    });
-    return res.json().catch(() => ({ ok: false, error: `HTTP ${res.status}` }));
+  async function api(method, path, body, timeoutMs = 60000) {
+    const ms = Math.max(1000, Number(timeoutMs) || 60000);
+    const ac = typeof AbortController === 'function' ? new AbortController() : null;
+    const timer = ac ? setTimeout(() => ac.abort(), ms) : null;
+    try {
+      const res = await fetch(path, {
+        method,
+        headers: {
+          'X-Hub-Token': token,
+          ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}),
+        },
+        body: body !== undefined ? JSON.stringify(body) : undefined,
+        ...(ac ? { signal: ac.signal } : {}),
+      });
+      return await res.json().catch(() => ({ ok: false, error: `HTTP ${res.status}` }));
+    } catch {
+      return { ok: false, error: '请求超时或本地服务未响应' };
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
   }
 
   async function rpc(action, payload = {}) {
@@ -49,6 +59,15 @@
         return api('POST', '/api/insights/to-issue', payload);
       case 'inbox_todo_done':
         return api('POST', '/api/inbox-todos/done', payload);
+      case 'local_search':
+        return api(
+          'GET',
+          `/api/search?q=${encodeURIComponent(payload.q || '')}&scope=${encodeURIComponent(payload.scope || 'all')}&limit=${encodeURIComponent(payload.limit ?? 20)}`
+        );
+      case 'local_search_reindex':
+        return api('POST', '/api/search/reindex', {});
+      case 'reveal_file':
+        return api('POST', '/api/reveal-file', { path: String(payload.path || '') });
       case 'sessions_list':
         return api('POST', '/api/sessions/enrich', { conversations: window.__SANDBOX_SESSIONS__ || [] });
       case 'session_detail': {

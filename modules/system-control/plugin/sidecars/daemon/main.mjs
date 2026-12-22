@@ -123,6 +123,14 @@ async function handleRpc(action, payload = {}) {
       return callCore('GET', '/api/preview', { path: payload.path || '' });
     case 'save_file':
       return callCore('POST', '/api/file/save', null, payload);
+    case 'local_search':
+      return callCore('GET', '/api/search', {
+        q: String(payload.q || ''),
+        scope: String(payload.scope || 'all'),
+        limit: String(payload.limit ?? 20),
+      });
+    case 'local_search_reindex':
+      return callCore('POST', '/api/search/reindex', null, {});
     case 'skills_inventory':
       return callCore('GET', '/api/skills', {
         days: payload.days !== undefined ? String(payload.days) : '30',
