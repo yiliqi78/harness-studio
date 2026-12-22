@@ -6,7 +6,9 @@ body:
   - type: markdown
     attributes:
       value: |
-        感谢提供一手环境资料！请先在引导中心点击「复制脱敏诊断包」，或在终端运行 `harness-studio diagnostic` 后粘贴到下方。
+        说明：Harness Studio 当前优先支持 **macOS**（已在 macOS 实测开箱可用）；**Windows / Linux 暂未完成开箱适配，待后续排期**。
+
+        感谢提供一手环境资料（含 macOS 环境差异或 Windows / Linux 后续适配线索）！请先在引导中心点击「复制脱敏诊断包」，或在终端运行 `harness-studio diagnostic` 后粘贴到下方。
   - type: textarea
     id: diagnostic
     attributes:

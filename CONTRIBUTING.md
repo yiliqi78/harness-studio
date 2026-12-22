@@ -57,6 +57,6 @@ HARNESS_STUDIO_HOME=/tmp/hs-dev node tools/cli.mjs status
 
 ## 最欢迎的三类贡献
 
-- 🌍 **跨平台适配**：Windows / Linux 下的 `DevToolsActivePort` 路径探测、Python 命令兼容（`python` vs `python3`）。
+- 🌍 **后续多平台适配**：当前优先支持 macOS，Windows / Linux 暂未完成开箱适配（待后续排期）；欢迎社区先期贡献 Windows / Linux 下的安装脚本、`DevToolsActivePort` 路径探测与 Python 命令兼容（`python` vs `python3`）。
 - 🔌 **Antigravity 宿主版本适配**：当 Antigravity 升级导致侧栏 DOM 选择器或 CDP 端口变化时，第一时间提交诊断报告或修复 PR。
 - 🧩 **新角色 / 新可选卡片**：遵循 `modules/<id>/` + `config/catalog.json` 规范，把你打磨好的角色化工具封装成新的可选卡片！

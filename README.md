@@ -16,7 +16,7 @@
 
 1. **先体检、再安装**：内置 `Environment Doctor`，自动检测本机 OS、Node.js、Python、Antigravity CDP 通道、工作区结构与旧插件冲突，给出 **0–100 适配度评分** 与逐项修复建议。
 2. **卡片式按需选装**：开场以 7 张功能卡片展示全部模块，勾谁启谁、关谁停谁，**零多余进程、热生效免重启**。
-3. **跨平台零 `launchd` 依赖**：由统一调度器（Orchestrator）按需托管各模块的本地 Python API 与 Node 侧栏注入器，不再强绑 macOS `launchd`。
+3. **统一调度器托管（零 `launchd` 依赖）**：由统一调度器（Orchestrator）按需托管各模块的本地 Python API 与 Node 侧栏注入器，不强绑 macOS `launchd`，为后续扩展多平台预留架构空间。
 
 ---
 
@@ -37,6 +37,7 @@
 ## 3 分钟快速开始
 
 ### 前置依赖
+- **操作系统**：**当前优先支持 macOS**（已在 macOS + Antigravity 实测开箱可用）；**Windows / Linux 暂未完成开箱适配，待后续排期**
 - **Antigravity** 桌面端（已打开至少一次）
 - **Node.js >= 22**（零第三方 npm 依赖）
 - **Python >= 3.10**（运行 6 个核心模块的本地 SQLite/HTTP 引擎）
@@ -83,7 +84,7 @@ harness-studio feedback                # 导出本地脱敏反馈文件（无需
 
 ## 开源共创：提交一手资料或直接提 PR
 
-这套套件目前在 macOS + Antigravity 环境下完成了首轮整合验证。非常欢迎你在自己的系统（macOS / Windows / Linux）和工作流里实测并参与共创：
+这套套件目前优先支持 **macOS + Antigravity**（已在 macOS 实测开箱可用）；**Windows / Linux 暂未完成开箱适配，待后续排期**。非常欢迎 macOS 用户在真实工作流里实测反馈，也欢迎愿意参与 Windows / Linux 后续适配的开发者提 Issue 或 PR 共创：
 
 - **没有 GitHub 账号也能反馈**：在全局设置「体检与反馈」页点击 **「导出反馈文件（发群用）」**，或运行 `harness-studio feedback --title "你的问题"`，会自动在桌面生成一份已脱敏的 `.md` 反馈包，直接拖进协作群发给维护者即可。
 - **有 GitHub 账号**：点击 **「复制脱敏诊断包」**（或运行 `harness-studio diagnostic`），在 [Issues](https://github.com/yiliqi78/harness-studio/issues/new/choose) 选择对应模板（Bug / 功能建议 / 环境适配）粘贴提交。

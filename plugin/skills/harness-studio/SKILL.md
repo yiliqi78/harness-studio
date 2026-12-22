@@ -40,4 +40,4 @@ harness-studio diagnostic --markdown
 
 - 绝不硬编码任何固定绝对路径或特定人名，始终读取 `~/.harness-studio/config.json`。
 - 如果发现用户本机已经安装了独立版旧插件（如 `~/.gemini/config/plugins/role-manager`），先如实提示冲突并默认跳过托管该模块，等用户明确决定后再操作。
-- 发现无法自动解决的环境差异（如 Windows/Linux CDP 路径差异、特定 AGY 版本 DOM 变更），主动帮用户运行 `harness-studio diagnostic --markdown` 整理好一手资料，引导其提交 Issue 或 PR。
+- 当前套件优先支持 macOS（已在 macOS 实测开箱可用）；Windows / Linux 暂未完成开箱适配、待后续排期。若用户在 Windows / Linux 上尝试安装，或遇到特定 AGY 版本 DOM 变更等无法自动解决的环境差异，先如实说明当前支持范围，再按需帮用户运行 `harness-studio diagnostic --markdown` 整理一手资料，引导其提交 Issue 或参与后续适配 PR。
