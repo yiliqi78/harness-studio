@@ -1026,6 +1026,7 @@ class TestLarkSyncAndWatcher(BaseInboxTestCase):
             return real_wait(0)
 
         with (
+            mock.patch.object(agent_inbox, "_find_external_lark_consume_pids", return_value=[]),
             mock.patch.object(agent_inbox.subprocess, "Popen", return_value=FakeConflictProc()),
             mock.patch.object(stop_event, "wait", side_effect=capture_wait),
         ):
@@ -1076,6 +1077,80 @@ class TestLarkSyncAndWatcher(BaseInboxTestCase):
         with mock.patch.object(feishu_watcher.subprocess, "run", return_value=fake_proc):
             raw_msgs = feishu_watcher._fetch_chat_messages_raw("oc_group_1", limit=12)
         self.assertEqual(len(raw_msgs), 1)
+
+    def test_15_detect_external_lark_consume_pids_filters_self_and_degrades_safely(self) -> None:
+        """同机检测只识别外部 lark-cli event consume 进程，排除自身与管理子进程，并在无 ps/非 POSIX 时安全降级。"""
+        my_pid = agent_inbox.os.getpid()
+        ps_stdout = "\n".join(
+            [
+                f"  {my_pid} {my_pid} 1 /usr/local/bin/lark-cli event consume im.message.receive_v1 --as bot",
+                "  2001 2001 1 /usr/local/bin/lark-cli event consume im.message.receive_v1 --as bot",
+                "  2002 2001 2001 node /opt/npm/lib/lark-cli.js event consume im.message.receive_v1 --as bot",
+                "  3001 3001 1 /opt/homebrew/bin/lark-cli event consume im.message.receive_v1 --as bot",
+                "  3002 3002 1 node /Users/demo/.npm-global/lib/lark-cli/bin/lark-cli.js event consume im.message.receive_v1 --as bot",
+                "  4001 4001 1 /opt/homebrew/bin/lark-cli im +chat-messages-list --chat-id oc_demo",
+                "  4002 4002 1 grep lark-cli event consume",
+                "  4003 4003 1 python3 -m unittest test_lark_sync.py",
+                "  notapid 1 1 /opt/homebrew/bin/lark-cli event consume im.message.receive_v1",
+            ]
+        )
+        fake_ps = mock.Mock(returncode=0, stdout=ps_stdout, stderr="")
+        with (
+            mock.patch.object(agent_inbox.os, "name", "posix"),
+            mock.patch.object(agent_inbox.subprocess, "run", return_value=fake_ps),
+        ):
+            pids = agent_inbox._find_external_lark_consume_pids(
+                exclude_pids={2001},
+                exclude_pgids={2001},
+            )
+        self.assertEqual(pids, [3001, 3002])
+
+        # 无 ps 命令（FileNotFoundError）或非零退出时安全降级返回空列表
+        with (
+            mock.patch.object(agent_inbox.os, "name", "posix"),
+            mock.patch.object(agent_inbox.subprocess, "run", side_effect=FileNotFoundError("ps not found")),
+        ):
+            self.assertEqual(agent_inbox._find_external_lark_consume_pids(), [])
+
+        with (
+            mock.patch.object(agent_inbox.os, "name", "posix"),
+            mock.patch.object(agent_inbox.subprocess, "run", return_value=mock.Mock(returncode=1, stdout="", stderr="err")),
+        ):
+            self.assertEqual(agent_inbox._find_external_lark_consume_pids(), [])
+
+        # 非 POSIX 平台安全降级，不调用 ps
+        with (
+            mock.patch.object(agent_inbox.os, "name", "nt"),
+            mock.patch.object(agent_inbox.subprocess, "run", side_effect=AssertionError("nt 不应调用 ps")),
+        ):
+            self.assertEqual(agent_inbox._find_external_lark_consume_pids(), [])
+
+    def test_16_local_external_lark_consume_process_triggers_backoff_without_spawning(self) -> None:
+        """检测到本机已有其他 lark-cli event consume 订阅进程时，直接退避不启动新子进程且不误杀。"""
+        stop_event = threading.Event()
+        waited: list[float] = []
+        real_wait = stop_event.wait
+
+        def capture_wait(timeout: float | None = None) -> bool:
+            if timeout is not None:
+                waited.append(timeout)
+                stop_event.set()
+            return real_wait(0)
+
+        with (
+            mock.patch.object(agent_inbox, "_find_external_lark_consume_pids", return_value=[98765]),
+            mock.patch.object(agent_inbox.subprocess, "Popen", side_effect=AssertionError("存在外部订阅时不应启动新 Popen")),
+            mock.patch.object(agent_inbox.os, "kill", side_effect=AssertionError("不应向外部进程发送信号")),
+            mock.patch.object(stop_event, "wait", side_effect=capture_wait),
+        ):
+            agent_inbox.lark_event_watch_loop(stop_event, lambda: self.cfg)
+
+        self.assertEqual(waited, [300])
+        st = self._read_state()
+        self.assertTrue(st["health"]["lark_ws"]["external_conflict"])
+        self.assertFalse(st["health"]["lark_ws"]["ok"])
+        self.assertIn("98765", st["health"]["lark_ws"]["detail"])
+        self.assertFalse(agent_inbox.should_trigger_local_watcher(self.cfg))
 
 
 if __name__ == "__main__":

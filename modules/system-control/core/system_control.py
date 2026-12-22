@@ -201,7 +201,7 @@ def main() -> None:
     p = argparse.ArgumentParser(description="系统中控命令行工具")
     sub = p.add_subparsers(dest="cmd", required=True)
 
-    s_serve = sub.add_parser("serve", help="前台启动本地 HTTP 服务")
+    s_serve = sub.add_parser("serve", aliases=["daemon"], help="前台启动本地 HTTP 服务")
     s_serve.add_argument("--port", type=int, default=DEFAULT_PORT)
     s_serve.set_defaults(func=cmd_serve)
 

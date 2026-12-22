@@ -13,7 +13,6 @@
   const SUPER_BRANCHES = [
     { plugin_id: 'system-control', name: '系统中控', shortName: '系统' },
     { plugin_id: 'tiny-inbox', name: '团队通讯', shortName: '团队' },
-    { plugin_id: 'ceo-console', name: 'CEO 中控', shortName: 'CEO' },
     { plugin_id: 'role-manager', name: '角色管理', shortName: '角色' },
     { plugin_id: 'daily-session-hub', name: '任务管理', shortName: '任务' },
     { plugin_id: 'mind-pack', name: '思维行囊', shortName: '行囊' },
@@ -23,7 +22,6 @@
   const PLUGIN_NAMES = {
     'system-control': '系统中控',
     'tiny-inbox': '团队通讯',
-    'ceo-console': 'CEO 中控',
     'role-manager': '角色管理',
     'daily-session-hub': '任务管理',
     'personality-workshop': '人格工坊',
@@ -35,7 +33,6 @@
   const PLUGIN_ICON_MAP = {
     'system-control': 'pulse',
     'tiny-inbox': 'chat',
-    'ceo-console': 'board',
     'role-manager': 'users',
     'daily-session-hub': 'ok-c',
     'mind-pack': 'inbox',

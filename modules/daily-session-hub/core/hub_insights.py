@@ -891,6 +891,11 @@ def _extract_cell_text(val: Any) -> str:
     return str(val).strip()
 
 
+def _is_feishu_board_configured() -> bool:
+    base_token, table_id = _bitable_target()
+    return bool(base_token and table_id)
+
+
 def _fetch_feishu_board_issues(force: bool = False) -> tuple[bool, list[dict[str, str]], str]:
     now = time.time()
     if not force and _board_cache["ts"] > 0 and (now - float(_board_cache["ts"])) < _BOARD_CACHE_TTL_SEC:
@@ -1107,7 +1112,8 @@ def _match_existing_issue(title: str, existing_issues: list[dict[str, str]]) -> 
 
 
 def _annotate_insights_with_board_state(result: dict[str, Any], cache: dict[str, Any]) -> dict[str, Any]:
-    """Attach authoritative board status (Feishu Bitable + unsynced fallback DB) onto system_ideas."""
+    """Attach authoritative board status (Feishu Bitable + local/fallback DB) onto system_ideas."""
+    feishu_configured = _is_feishu_board_configured()
     feishu_ok, feishu_issues, feishu_err = _fetch_feishu_board_issues(force=False)
     fallback_issues = _list_fallback_db_issues()
     combined = [*feishu_issues, *fallback_issues]
@@ -1126,8 +1132,11 @@ def _annotate_insights_with_board_state(result: dict[str, Any], cache: dict[str,
         matched = _match_existing_issue(title, combined) if title else None
         if matched and matched.get("issue_code"):
             code = str(matched["issue_code"])
+            matched_storage = str(matched.get("storage") or "feishu")
+            if matched_storage == "fallback_db" and not feishu_configured:
+                matched_storage = "local"
             it["pushed_code"] = code
-            it["pushed_storage"] = str(matched.get("storage") or "feishu")
+            it["pushed_storage"] = matched_storage
             it["matched_title"] = str(matched.get("title") or "")
             pushed_map[title] = code
         elif not feishu_ok and title:
@@ -1135,7 +1144,7 @@ def _annotate_insights_with_board_state(result: dict[str, Any], cache: dict[str,
             for cached_t, cached_code in list(pushed_map.items()):
                 if _is_same_issue_title(title, cached_t):
                     it["pushed_code"] = cached_code
-                    it["pushed_storage"] = "cached"
+                    it["pushed_storage"] = "local" if not feishu_configured else "cached"
                     pushed_map[title] = cached_code
                     break
             else:
@@ -1148,19 +1157,27 @@ def _annotate_insights_with_board_state(result: dict[str, Any], cache: dict[str,
 
     result["system_ideas"] = annotated_ideas
     result["pushed_ideas"] = pushed_map
-    result["board_source"] = "feishu" if feishu_ok else ("fallback_db" if fallback_issues else "offline")
-    if not feishu_ok and feishu_err:
+    result["feishu_configured"] = feishu_configured
+    result["board_source"] = (
+        "feishu"
+        if feishu_ok
+        else ("local" if not feishu_configured else ("fallback_db" if fallback_issues else "offline"))
+    )
+    if not feishu_ok and feishu_configured and feishu_err:
         result["board_error"] = feishu_err
+    else:
+        result.pop("board_error", None)
     return result
 
 
 def push_idea_to_harness_board(title: str, detail: str, evidence: str = "", category: str = "外部新玩法引入") -> dict[str, Any]:
-    """Create a new issue directly in Feishu 02_Harness改进看板; only create local fallback SQLite if Feishu is unavailable."""
+    """Create a new issue in Feishu 02_Harness改进看板 when configured, or store in local SQLite board."""
     t = (title or "").strip()
     if not t:
         return {"ok": False, "error": "标题不能为空"}
 
     norm_cat = _normalize_issue_category(category)
+    feishu_configured = _is_feishu_board_configured()
     feishu_ok, feishu_issues, feishu_read_err = _fetch_feishu_board_issues(force=True)
     fallback_issues = _list_fallback_db_issues()
     all_existing = [*feishu_issues, *fallback_issues]
@@ -1170,6 +1187,8 @@ def push_idea_to_harness_board(title: str, detail: str, evidence: str = "", cate
     if matched and matched.get("issue_code"):
         issue_code = str(matched["issue_code"])
         storage = str(matched.get("storage") or "feishu")
+        if storage == "fallback_db" and not feishu_configured:
+            storage = "local"
         try:
             cache = _load_insights_cache()
             pushed = cache.get("_pushed_ideas") if isinstance(cache.get("_pushed_ideas"), dict) else {}
@@ -1184,6 +1203,7 @@ def push_idea_to_harness_board(title: str, detail: str, evidence: str = "", cate
             "issue_code": issue_code,
             "matched_title": str(matched.get("title") or ""),
             "storage": storage,
+            "feishu_configured": feishu_configured,
             "feishu_synced": storage == "feishu",
         }
 
@@ -1252,11 +1272,12 @@ def push_idea_to_harness_board(title: str, detail: str, evidence: str = "", cate
             "issue_code": issue_code,
             "record_id": record_id,
             "storage": "feishu",
+            "feishu_configured": True,
             "feishu_synced": True,
             "feishu_err": "",
         }
 
-    # Feishu Bitable is unavailable -> lazily create temporary local fallback SQLite DB
+    # Feishu Bitable is not configured or unavailable -> store in local SQLite board
     try:
         db_path = _write_fallback_db_issue(
             issue_code=issue_code,
@@ -1264,7 +1285,7 @@ def push_idea_to_harness_board(title: str, detail: str, evidence: str = "", cate
             detail=detail,
             evidence=evidence,
             category=norm_cat,
-            feishu_err=feishu_err or "飞书多维表不可用",
+            feishu_err="" if not feishu_configured else (feishu_err or "飞书多维表不可用"),
         )
         try:
             cache = _load_insights_cache()
@@ -1279,13 +1300,20 @@ def push_idea_to_harness_board(title: str, detail: str, evidence: str = "", cate
             "already_exists": False,
             "issue_code": issue_code,
             "record_id": f"fallback_{issue_code}",
-            "storage": "fallback_db",
+            "storage": "local" if not feishu_configured else "fallback_db",
             "fallback_db_path": str(db_path),
+            "feishu_configured": feishu_configured,
             "feishu_synced": False,
-            "feishu_err": feishu_err,
+            "feishu_err": "" if not feishu_configured else feishu_err,
         }
     except Exception as e:
+        err_msg = (
+            f"本地系统看板写入失败：{e}"
+            if not feishu_configured
+            else f"飞书多维表不可用（{feishu_err or '未知错误'}），且本地备用库写入失败：{e}"
+        )
         return {
             "ok": False,
-            "error": f"飞书多维表不可用（{feishu_err or '未知错误'}），且本地备用库写入失败：{e}",
+            "feishu_configured": feishu_configured,
+            "error": err_msg,
         }

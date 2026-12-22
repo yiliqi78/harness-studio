@@ -17,6 +17,7 @@ import html
 import json
 import os
 import re
+import shlex
 import signal
 import subprocess
 import sys
@@ -2242,6 +2243,120 @@ class _ManagedProcess:
                 self._cleaned = True
 
 
+_LARK_CLI_BASENAMES = {
+    "lark-cli",
+    "lark-cli.js",
+    "lark-cli.mjs",
+    "lark-cli.cjs",
+    "larksuite-cli",
+    "larksuite-cli.js",
+}
+_PROCESS_SCAN_IGNORED_BINS = {
+    "grep",
+    "egrep",
+    "fgrep",
+    "rg",
+    "awk",
+    "sed",
+    "ps",
+    "pgrep",
+    "pkill",
+}
+_GENERIC_INTERPRETERS = {
+    "node",
+    "python",
+    "python3",
+    "sh",
+    "bash",
+    "zsh",
+    "env",
+}
+
+
+def _is_lark_event_consume_cmdline(cmdline: str, lark_bin: str = "lark-cli") -> bool:
+    text = (cmdline or "").strip()
+    if not text:
+        return False
+    try:
+        tokens = shlex.split(text)
+    except ValueError:
+        tokens = text.split()
+    if len(tokens) < 3:
+        return False
+
+    first_base = Path(tokens[0]).name.lower()
+    if first_base in _PROCESS_SCAN_IGNORED_BINS:
+        return False
+
+    event_idx = -1
+    for idx in range(1, len(tokens) - 1):
+        if tokens[idx] == "event" and tokens[idx + 1] == "consume":
+            event_idx = idx
+            break
+    if event_idx < 1:
+        return False
+
+    allowed_bins = set(_LARK_CLI_BASENAMES)
+    custom_base = Path(lark_bin).name.lower() if lark_bin else ""
+    if custom_base and custom_base not in _GENERIC_INTERPRETERS:
+        allowed_bins.add(custom_base)
+
+    for tok in tokens[:event_idx]:
+        base = Path(tok).name.lower()
+        if base in allowed_bins:
+            return True
+    return False
+
+
+def _find_external_lark_consume_pids(
+    exclude_pids: set[int] | None = None,
+    exclude_pgids: set[int] | None = None,
+    lark_bin: str = "lark-cli",
+) -> list[int]:
+    """检测同机是否已有其他 lark-cli event consume 订阅进程（跨平台/无 ps 时安全降级返回 []）。"""
+    if os.name != "posix":
+        return []
+    excluded_pids = {os.getpid()}
+    for p in exclude_pids or set():
+        if _is_valid_pid(p):
+            excluded_pids.add(int(p))
+    excluded_pgids = {int(g) for g in (exclude_pgids or set()) if _is_valid_pid(g)}
+
+    try:
+        res = subprocess.run(
+            ["ps", "-eo", "pid=,pgid=,ppid=,args="],
+            capture_output=True,
+            text=True,
+            timeout=3,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return []
+    if res.returncode != 0 or not res.stdout:
+        return []
+
+    found: list[int] = []
+    seen: set[int] = set()
+    for raw_line in res.stdout.splitlines():
+        parts = raw_line.strip().split(None, 3)
+        if len(parts) < 4:
+            continue
+        try:
+            pid = int(parts[0])
+            pgid = int(parts[1])
+            ppid = int(parts[2])
+        except ValueError:
+            continue
+        if not _is_valid_pid(pid):
+            continue
+        if pid in excluded_pids or ppid in excluded_pids or pgid in excluded_pgids:
+            continue
+        if _is_lark_event_consume_cmdline(parts[3], lark_bin=lark_bin) and pid not in seen:
+            seen.add(pid)
+            found.append(pid)
+    return sorted(found)
+
+
 def lark_event_watch_loop(
     stop_event: threading.Event,
     cfg_loader,
@@ -2287,6 +2402,34 @@ def lark_event_watch_loop(
                 continue
 
             lark_bin = lark_cfg["bin"]
+            external_pids = _find_external_lark_consume_pids(
+                exclude_pids={os.getpid()},
+                lark_bin=lark_bin,
+            )
+            if external_pids:
+                retry_wait = conflict_backoff
+                conflict_backoff = min(600, conflict_backoff * 2)
+                pids_str = ", ".join(str(p) for p in external_pids[:3])
+                detail = (
+                    f"检测到本机已有其他 lark-cli event consume 订阅进程（pid={pids_str}），"
+                    f"已退避 {retry_wait}s 并改由增量补查兜底（不重复回复）"
+                )
+                log(f"[lark-ws] {detail}")
+                with inbox_lock():
+                    st = _load_state_unlocked()
+                    st.setdefault("health", {})["lark_ws"] = {
+                        "ok": False,
+                        "updated_at": now_str(),
+                        "updated_ts": int(time.time()),
+                        "detail": detail,
+                        "external_conflict": True,
+                    }
+                    st["health"]["daemon_pid"] = os.getpid()
+                    _save_state_unlocked(st)
+                if not stop_event.is_set() and retry_wait > 0:
+                    stop_event.wait(retry_wait)
+                continue
+
             cmd = [lark_bin, "event", "consume", "im.message.receive_v1", "--as", "bot"]
             proc: subprocess.Popen[str] | None = None
             managed: _ManagedProcess | None = None

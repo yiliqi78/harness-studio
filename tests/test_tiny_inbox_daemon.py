@@ -162,55 +162,56 @@ class TestTinyInboxLarkHotStop(unittest.TestCase):
         )
         wrapper_pid = 0
         child_pid = 0
-        worker.start()
-        try:
-            self.assertTrue(_wait_until(lambda: self.pid_file.exists(), timeout=5.0), "fake lark-cli did not start")
-            pids = json.loads(self.pid_file.read_text(encoding="utf-8"))
-            wrapper_pid = int(pids["wrapper"])
-            child_pid = int(pids["child"])
-            self.assertTrue(_pid_alive(wrapper_pid))
-            self.assertTrue(_pid_alive(child_pid))
+        with mock.patch.object(agent_inbox, "_find_external_lark_consume_pids", return_value=[]):
+            worker.start()
+            try:
+                self.assertTrue(_wait_until(lambda: self.pid_file.exists(), timeout=5.0), "fake lark-cli did not start")
+                pids = json.loads(self.pid_file.read_text(encoding="utf-8"))
+                wrapper_pid = int(pids["wrapper"])
+                child_pid = int(pids["child"])
+                self.assertTrue(_pid_alive(wrapper_pid))
+                self.assertTrue(_pid_alive(child_pid))
 
-            # Remove pid_file to verify no respawn happens after disabling
-            self.pid_file.unlink()
-            cfg_box["lark"][disable_key] = False
+                # Remove pid_file to verify no respawn happens after disabling
+                self.pid_file.unlink()
+                cfg_box["lark"][disable_key] = False
 
-            self.assertTrue(
-                _wait_until(lambda: (not _pid_alive(wrapper_pid)) and (not _pid_alive(child_pid)), timeout=8.0),
-                f"lark-cli process tree did not stop after disabling {disable_key}",
-            )
-
-            # Confirm health status records clean config-disabled state
-            self.assertTrue(
-                _wait_until(
-                    lambda: agent_inbox.STATE_PATH.exists()
-                    and (
-                        json.loads(agent_inbox.STATE_PATH.read_text(encoding="utf-8"))
-                        .get("health", {})
-                        .get("lark_ws", {})
-                        .get("detail")
-                        == "disabled by config"
-                    ),
-                    timeout=3.0,
+                self.assertTrue(
+                    _wait_until(lambda: (not _pid_alive(wrapper_pid)) and (not _pid_alive(child_pid)), timeout=8.0),
+                    f"lark-cli process tree did not stop after disabling {disable_key}",
                 )
-            )
-            state = json.loads(agent_inbox.STATE_PATH.read_text(encoding="utf-8"))
-            self.assertTrue(state["health"]["lark_ws"]["ok"])
 
-            # Wait briefly to confirm it does not respawn while disabled
-            time.sleep(0.35)
-            self.assertFalse(self.pid_file.exists(), "lark-cli unexpectedly respawned while disabled")
-        finally:
-            stop_event.set()
-            worker.join(timeout=5.0)
-            sigkill = getattr(signal, "SIGKILL", signal.SIGTERM)
-            for pid in (child_pid, wrapper_pid):
-                if pid > 0 and _pid_alive(pid):
-                    try:
-                        os.kill(pid, sigkill)
-                    except OSError:
-                        pass
-            self.assertFalse(worker.is_alive())
+                # Confirm health status records clean config-disabled state
+                self.assertTrue(
+                    _wait_until(
+                        lambda: agent_inbox.STATE_PATH.exists()
+                        and (
+                            json.loads(agent_inbox.STATE_PATH.read_text(encoding="utf-8"))
+                            .get("health", {})
+                            .get("lark_ws", {})
+                            .get("detail")
+                            == "disabled by config"
+                        ),
+                        timeout=3.0,
+                    )
+                )
+                state = json.loads(agent_inbox.STATE_PATH.read_text(encoding="utf-8"))
+                self.assertTrue(state["health"]["lark_ws"]["ok"])
+
+                # Wait briefly to confirm it does not respawn while disabled
+                time.sleep(0.35)
+                self.assertFalse(self.pid_file.exists(), "lark-cli unexpectedly respawned while disabled")
+            finally:
+                stop_event.set()
+                worker.join(timeout=5.0)
+                sigkill = getattr(signal, "SIGKILL", signal.SIGTERM)
+                for pid in (child_pid, wrapper_pid):
+                    if pid > 0 and _pid_alive(pid):
+                        try:
+                            os.kill(pid, sigkill)
+                        except OSError:
+                            pass
+                self.assertFalse(worker.is_alive())
 
     def test_hot_stops_process_tree_when_lark_enabled_turns_false(self) -> None:
         self._run_hot_stop_scenario("enabled")
