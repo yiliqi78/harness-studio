@@ -559,7 +559,7 @@ class TestLocalSearchIndex(unittest.TestCase):
         self.assertEqual(t1_err, [])
         self.assertEqual(t2_err, [])
         self.assertEqual(order, ["t1_done", "t2_done"])
-        # Because _workspace_sync_lock serializes snapshot -> commit, t2 runs after t1 and wins cleanly
+        # Because _db_write_lock serializes snapshot -> commit, t2 runs after t1 and wins cleanly
         self.assertEqual(len(idx1.search("CONCURRENT_NEWER_EDIT", auto_sync=False)["items"]), 1)
         self.assertEqual(idx1.search("OLD_CONCURRENT_TOKEN", auto_sync=False)["items"], [])
 
@@ -815,8 +815,26 @@ class TestMemoryHealthAndDiff(unittest.TestCase):
             self.assertTrue(res2["ok"])
             self.assertEqual(len(res2["items"]), 1)
 
-            # 3. Non-UTF-8 (surrogateescape) path filtered out cleanly in _iter_workspace_files
+            # 2b. Healthy DB skips unlink when check_intact_first=True
             from unittest import mock
+
+            with mock.patch.object(idx, "_unlink_cache_files") as mock_unlink:
+                with idx._db_write_lock():
+                    idx._reset_corrupt_cache(check_intact_first=True)
+            mock_unlink.assert_not_called()
+
+            # 2c. FTS5 logical corruption (quick_check='ok', including empty averages record block=X'') still self-heals
+            if idx.fts_mode == "trigram":
+                for corrupt_blob in ("X'ff'", "X''"):
+                    raw_conn = sqlite3.connect(str(db_file))
+                    raw_conn.execute(f"UPDATE docs_fts_data SET block = {corrupt_blob} WHERE id = 1")
+                    raw_conn.commit()
+                    raw_conn.close()
+                    res3 = idx.search("PHOENIX_CACHE_OK", auto_sync=True)
+                    self.assertTrue(res3["ok"])
+                    self.assertEqual(len(res3["items"]), 1)
+
+            # 3. Non-UTF-8 (surrogateescape) path filtered out cleanly in _iter_workspace_files
 
             fake_walk = [
                 (str(ws), ["bad\udcffdir"], ["guide.md", "bad\udcff.md"]),
@@ -824,6 +842,34 @@ class TestMemoryHealthAndDiff(unittest.TestCase):
             with mock.patch("os.walk", return_value=fake_walk):
                 yielded = list(local_index._iter_workspace_files(ws))
             self.assertEqual([p.name for p in yielded], ["guide.md"])
+
+            # 4. Two different workspaces sharing local-index.db use the SAME DB-level lock file
+            ws2 = root / "ws2"
+            ws2.mkdir()
+            (ws2 / "b.md").write_text("# WS2\n- SECOND_WS_TOKEN\n", encoding="utf-8")
+            idx2 = local_index.LocalSearchIndex(ws2, cache_dir=cache)
+            self.assertEqual(idx.db_lock_file, idx2.db_lock_file)
+            self.assertEqual(idx.db_lock_file.name, "local-index.db.lock")
+
+            # 5. Windows msvcrt lock path: locks byte 0 without writing before lock and retries contention
+            import errno as errno_mod
+            import types
+
+            calls: list[int] = []
+
+            def flaky_locking(fd: int, mode: int, nbytes: int) -> None:
+                calls.append(mode)
+                if mode == 1 and len(calls) < 3:
+                    raise OSError(errno_mod.EACCES, "contended")
+
+            fake_msvcrt = types.SimpleNamespace(LK_LOCK=1, LK_UNLCK=2, locking=flaky_locking)
+            with mock.patch.object(local_index, "fcntl", None), \
+                 mock.patch.object(local_index, "msvcrt", fake_msvcrt), \
+                 mock.patch("os.write") as mock_write:
+                with idx._db_write_lock(timeout_sec=5.0):
+                    pass
+            self.assertEqual(calls, [1, 1, 1, 2])
+            mock_write.assert_not_called()
 
 
 if __name__ == "__main__":
