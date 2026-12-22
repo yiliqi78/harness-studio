@@ -1210,11 +1210,17 @@
 
             <div class="dsh-sec-title">
               <span>给 Harness 系统的迭代方向</span>
-              <span class="dsh-time">点一下直入系统看板</span>
+              <span class="dsh-time">${(typeof ins.feishu_configured === 'boolean' ? ins.feishu_configured : ins.board_source === 'feishu') ? '点一下写入飞书看板' : '点一下转入本地系统看板'}</span>
             </div>
             ${ideas.length === 0 ? '<div class="dsh-carry-meta">该周期内未发现明显系统摩擦或返工信号。</div>' : ideas.map((it, idx) => {
+              const isFeishuBoard = typeof ins.feishu_configured === 'boolean'
+                ? ins.feishu_configured
+                : ins.board_source === 'feishu';
               const pushedCode = it.pushed_code || state.pushedIdeas[it.title];
               const isFallback = it.pushed_storage === 'fallback_db';
+              const isLocal = it.pushed_storage === 'local' || (!isFeishuBoard && isFallback);
+              const pushedLabel = isLocal ? '已入本地看板' : (isFallback ? '本地备用库' : '已入飞书看板');
+              const pushBtnLabel = isFeishuBoard ? '写入飞书看板' : '转入本地系统看板';
               const isPushing = state.pushingIdeaIdx === idx;
               return `
                 <article class="dsh-card">
@@ -1224,8 +1230,8 @@
                   <div class="dsh-card-actions">
                     <span class="dsh-tag neutral">${esc(it.category || '系统迭代')}</span>
                     ${pushedCode
-                      ? `<span class="dsh-tag">${isFallback ? '本地备用库' : '已入看板'} ${esc(pushedCode)}</span>`
-                      : `<button type="button" class="dsh-btn xs primary" data-action="push-idea" data-idx="${idx}" ${isPushing ? 'disabled' : ''}>${isPushing ? '写入中…' : '转成系统看板 Issue'}</button>`}
+                      ? `<span class="dsh-tag">${pushedLabel} ${esc(pushedCode)}</span>`
+                      : `<button type="button" class="dsh-btn xs primary" data-action="push-idea" data-idx="${idx}" ${isPushing ? 'disabled' : ''}>${isPushing ? '写入中…' : pushBtnLabel}</button>`}
                   </div>
                 </article>
               `;
@@ -2240,25 +2246,33 @@
           if (state.pushingIdeaIdx === idx) return;
           const item = (state.insights?.system_ideas || [])[idx];
           if (!item) return;
+          const isFeishuBoard = typeof state.insights?.feishu_configured === 'boolean'
+            ? state.insights.feishu_configured
+            : state.insights?.board_source === 'feishu';
           state.pushingIdeaIdx = idx;
           render();
-          showToast('正在写入飞书看板…');
+          showToast(isFeishuBoard ? '正在写入飞书看板…' : '正在转入本地系统看板…');
           const res = await rpc('insight_to_issue', item).catch((e) => ({ ok: false, error: String(e?.message || '请求失败') }));
           state.pushingIdeaIdx = -1;
           if (res?.ok && res.issue_code) {
+            const resFeishuConfigured = typeof res.feishu_configured === 'boolean' ? res.feishu_configured : isFeishuBoard;
             item.pushed_code = res.issue_code;
-            item.pushed_storage = res.storage || (res.feishu_synced ? 'feishu' : 'fallback_db');
+            item.pushed_storage = res.storage || (res.feishu_synced ? 'feishu' : (resFeishuConfigured ? 'fallback_db' : 'local'));
             if (item.title) state.pushedIdeas[item.title] = res.issue_code;
             if (res.already_exists) {
-              showToast(`看板已有同类 Issue：${res.issue_code}（未重复创建）`);
-            } else if (res.storage === 'fallback_db') {
+              showToast(resFeishuConfigured
+                ? `飞书看板已有同类 Issue：${res.issue_code}（未重复创建）`
+                : `本地系统看板已有同类 Issue：${res.issue_code}（未重复创建）`);
+            } else if (item.pushed_storage === 'local' || !resFeishuConfigured) {
+              showToast(`已转入本地系统看板：${res.issue_code}`);
+            } else if (item.pushed_storage === 'fallback_db') {
               showToast(`飞书不可用，已暂存本地备用库：${res.issue_code}`);
             } else {
               showToast(`已写入飞书看板：${res.issue_code}`);
             }
             render();
           } else {
-            showToast(res?.error || '写入系统看板失败');
+            showToast(res?.error || (isFeishuBoard ? '写入飞书看板失败' : '转入本地系统看板失败'));
             render();
           }
           return;
