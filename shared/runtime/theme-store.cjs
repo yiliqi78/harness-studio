@@ -184,6 +184,7 @@ function setGlobalTheme(patch, opts = {}) {
     updatedBy: String(opts.updatedBy || 'host'),
     global: nextGlobal,
     overrides: clearOverrides ? {} : { ...cur.overrides },
+    hiddenNavItems: themes.normalizeHiddenNavItems(cur.hiddenNavItems),
   };
   return writeThemeStateAtomic(nextState, opts);
 }
@@ -199,6 +200,21 @@ function disableHostTheme(opts = {}) {
       ...cur.global,
       enabled: false,
     },
+    hiddenNavItems: themes.normalizeHiddenNavItems(cur.hiddenNavItems),
+  };
+  return writeThemeStateAtomic(nextState, opts);
+}
+
+function setHiddenNavItems(items, opts = {}) {
+  const cur = readThemeState(opts);
+  const nextState = {
+    schemaVersion: themes.SCHEMA_VERSION,
+    revision: cur.revision + 1,
+    updatedAt: new Date().toISOString(),
+    updatedBy: String(opts.updatedBy || 'host'),
+    global: cur.global,
+    overrides: { ...(cur.overrides || {}) },
+    hiddenNavItems: themes.normalizeHiddenNavItems(items),
   };
   return writeThemeStateAtomic(nextState, opts);
 }
@@ -241,6 +257,7 @@ function setModuleOverride(moduleId, selection, opts = {}) {
     updatedBy: String(opts.updatedBy || id),
     global: cur.global,
     overrides: nextOverrides,
+    hiddenNavItems: themes.normalizeHiddenNavItems(cur.hiddenNavItems),
   };
   return writeThemeStateAtomic(nextState, opts);
 }
@@ -250,6 +267,9 @@ function setModuleOverride(moduleId, selection, opts = {}) {
  */
 function applyThemeAction(payload, opts = {}) {
   const p = payload && typeof payload === 'object' ? payload : {};
+  if (p.action === 'setHiddenNav') {
+    return setHiddenNavItems(p.hiddenNavItems, { ...opts, updatedBy: p.updatedBy || 'host' });
+  }
   if (p.scope === 'module' && p.moduleId) {
     if (p.followGlobal || p.selection === null) {
       return setModuleOverride(p.moduleId, null, { ...opts, updatedBy: p.updatedBy || p.moduleId });
@@ -331,6 +351,7 @@ module.exports = {
   writeThemeStateAtomic,
   setGlobalTheme,
   disableHostTheme,
+  setHiddenNavItems,
   setModuleOverride,
   applyThemeAction,
   readSharedUiBundle,

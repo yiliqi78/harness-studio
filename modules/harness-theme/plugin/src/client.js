@@ -85,7 +85,7 @@
   ].join('\n');
 
   let stopped = false;
-  let hiddenNav = loadHiddenNav();
+  let hiddenNav = new Set();
   let activeEngine = null; // { family: 'archive' | 'mochi', inst }
   let observer = null;
   let themeObserver = null;
@@ -94,19 +94,45 @@
   let outsideClickHandler = null;
   let unsubBus = null;
 
-  function loadHiddenNav() {
+  function loadLegacyHiddenNav() {
     try {
       const raw = window.localStorage.getItem(HIDDEN_NAV_KEY);
       if (raw) {
         const parsed = JSON.parse(raw);
-        if (Array.isArray(parsed)) return new Set(parsed.map(String));
+        if (Array.isArray(parsed)) return T.normalizeHiddenNavItems(parsed);
       }
     } catch {}
-    return new Set();
+    return [];
+  }
+
+  function saveHiddenNavCache(list) {
+    try { window.localStorage.setItem(HIDDEN_NAV_KEY, JSON.stringify(list)); } catch {}
+  }
+
+  function readBusHiddenNav() {
+    if (typeof Bus.getHiddenNav === 'function') return Bus.getHiddenNav();
+    const st = Bus.getState();
+    return T.normalizeHiddenNavItems(st && st.hiddenNavItems);
+  }
+
+  function syncHiddenNavFromBus() {
+    const list = readBusHiddenNav();
+    hiddenNav = new Set(list);
+    saveHiddenNavCache(list);
   }
 
   function saveHiddenNav() {
-    try { window.localStorage.setItem(HIDDEN_NAV_KEY, JSON.stringify([...hiddenNav])); } catch {}
+    const list = T.normalizeHiddenNavItems([...hiddenNav]);
+    hiddenNav = new Set(list);
+    saveHiddenNavCache(list);
+    if (typeof Bus.setHiddenNav === 'function') {
+      Bus.setHiddenNav(list, { updatedBy: 'host' });
+      if (Bus.setHiddenNav.__noPersist) {
+        persistToSidecar({ action: 'setHiddenNav', hiddenNavItems: list, updatedBy: 'host' });
+      }
+    } else {
+      persistToSidecar({ action: 'setHiddenNav', hiddenNavItems: list, updatedBy: 'host' });
+    }
   }
 
   function getNavItemKey(el) {
@@ -972,8 +998,27 @@
   if (boot.themeState) {
     Bus.ingestState(boot.themeState, { reason: 'boot', force: true });
   }
-  unsubBus = Bus.subscribe(() => {
-    if (!stopped) applyHostState();
+  const initialDiskHidden = readBusHiddenNav();
+  if (initialDiskHidden.length > 0) {
+    hiddenNav = new Set(initialDiskHidden);
+    saveHiddenNavCache(initialDiskHidden);
+  } else {
+    const legacyHidden = loadLegacyHiddenNav();
+    if (legacyHidden.length > 0) {
+      hiddenNav = new Set(legacyHidden);
+      saveHiddenNav();
+    } else {
+      hiddenNav = new Set();
+    }
+  }
+  unsubBus = Bus.subscribe((detail) => {
+    if (stopped) return;
+    syncHiddenNavFromBus();
+    if (detail && detail.reason === 'hidden-nav-change') {
+      applyHiddenNav();
+      return;
+    }
+    applyHostState();
   });
 
   function getCompatSettings() {
@@ -1023,8 +1068,21 @@
     })),
     setSidebarItemVisible: (key, visible) => {
       if (!key) return;
-      if (visible) hiddenNav.delete(key);
-      else hiddenNav.add(key);
+      const items = collectSidebarNavItems();
+      const matched = items.filter((it) => it.key === key || ('text:' + it.label) === key);
+      if (visible) {
+        hiddenNav.delete(key);
+        for (const it of matched) {
+          hiddenNav.delete(it.key);
+          hiddenNav.delete('text:' + it.label);
+        }
+      } else {
+        hiddenNav.add(key);
+        for (const it of matched) {
+          hiddenNav.add(it.key);
+          hiddenNav.add('text:' + it.label);
+        }
+      }
       saveHiddenNav();
       applyHiddenNav();
     },

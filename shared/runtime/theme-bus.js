@@ -9,7 +9,7 @@
   const T = root.HarnessThemes;
   if (!T) return;
 
-  const BUS_VERSION = '1.2';
+  const BUS_VERSION = '1.3';
   const existingBus = root.HarnessThemeBus;
   if (existingBus && existingBus.__version === BUS_VERSION) {
     return;
@@ -188,6 +188,30 @@
     const upgraded = makeSkinPickerApi(existingBus);
     existingBus.renderModuleSkinPicker = upgraded.renderModuleSkinPicker;
     existingBus.handleSkinPickerClick = upgraded.handleSkinPickerClick;
+    if (typeof existingBus.getHiddenNav !== 'function') {
+      existingBus.getHiddenNav = () => {
+        const st = typeof existingBus.getState === 'function' ? existingBus.getState() : null;
+        return T.normalizeHiddenNavItems(st && st.hiddenNavItems);
+      };
+    }
+    if (typeof existingBus.setHiddenNav !== 'function') {
+      const upgradedSetHiddenNav = (items, opts = {}) => {
+        const cur = typeof existingBus.getState === 'function' ? existingBus.getState() : T.createDefaultState();
+        const nextHidden = T.normalizeHiddenNavItems(items);
+        const nextState = Object.assign({}, cur, {
+          revision: (Number(cur && cur.revision) || 1) + 1,
+          updatedAt: new Date().toISOString(),
+          updatedBy: String(opts.updatedBy || 'host'),
+          hiddenNavItems: nextHidden,
+        });
+        if (typeof existingBus.ingestState === 'function') {
+          existingBus.ingestState(nextState, { reason: 'hidden-nav-change', force: true });
+        }
+        return nextState;
+      };
+      upgradedSetHiddenNav.__noPersist = true;
+      existingBus.setHiddenNav = upgradedSetHiddenNav;
+    }
     existingBus.__version = BUS_VERSION;
     return;
   }
@@ -385,6 +409,7 @@
       updatedBy: String(opts.updatedBy || 'host'),
       global: nextGlobal,
       overrides: (clearOverrides && nextGlobal.enabled !== false) ? {} : Object.assign({}, cur.overrides),
+      hiddenNavItems: T.normalizeHiddenNavItems(cur.hiddenNavItems),
     };
     persistLocal(currentState);
     if (opts.persist !== false) {
@@ -408,12 +433,41 @@
       updatedBy: String(opts.updatedBy || 'host'),
       global: Object.assign({}, cur.global, { enabled: false }),
       overrides: Object.assign({}, cur.overrides),
+      hiddenNavItems: T.normalizeHiddenNavItems(cur.hiddenNavItems),
     };
     persistLocal(currentState);
     if (opts.persist !== false) {
       sendPersist({ action: 'disable', updatedBy: currentState.updatedBy });
     }
     notifyAll('host-disable');
+    return currentState;
+  }
+
+  function getHiddenNav() {
+    return T.normalizeHiddenNavItems(currentState.hiddenNavItems);
+  }
+
+  function setHiddenNav(items, opts = {}) {
+    const cur = currentState;
+    const nextHidden = T.normalizeHiddenNavItems(items);
+    currentState = {
+      schemaVersion: T.SCHEMA_VERSION,
+      revision: cur.revision + 1,
+      updatedAt: new Date().toISOString(),
+      updatedBy: String(opts.updatedBy || 'host'),
+      global: cur.global,
+      overrides: Object.assign({}, cur.overrides),
+      hiddenNavItems: nextHidden,
+    };
+    persistLocal(currentState);
+    if (opts.persist !== false) {
+      sendPersist({
+        action: 'setHiddenNav',
+        hiddenNavItems: nextHidden,
+        updatedBy: currentState.updatedBy,
+      });
+    }
+    notifyAll('hidden-nav-change');
     return currentState;
   }
 
@@ -446,6 +500,7 @@
       updatedBy: String(opts.updatedBy || id),
       global: cur.global,
       overrides: nextOverrides,
+      hiddenNavItems: T.normalizeHiddenNavItems(cur.hiddenNavItems),
     };
     persistLocal(currentState);
     if (opts.persist !== false) {
@@ -645,6 +700,8 @@
     ingestState,
     setGlobal,
     disableHost,
+    getHiddenNav,
+    setHiddenNav,
     setModuleOverride,
     registerGlobalPersister,
     registerModulePersister,

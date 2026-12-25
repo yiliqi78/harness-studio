@@ -125,6 +125,22 @@ def _normalize_options(raw: Any, fallback: dict[str, Any] | None = None) -> dict
     }
 
 
+def _normalize_hidden_nav_items(raw: Any) -> list[str]:
+    if not isinstance(raw, list):
+        return []
+    seen: set[str] = set()
+    out: list[str] = []
+    for item in raw:
+        if not isinstance(item, str):
+            continue
+        clean = item.strip()
+        if not clean or clean in seen:
+            continue
+        seen.add(clean)
+        out.append(clean)
+    return out
+
+
 def normalize_selection(raw: Any, fallback: dict[str, Any] | None = None, include_enabled: bool = False) -> dict[str, Any]:
     fb = fallback if isinstance(fallback, dict) else {
         "enabled": False,
@@ -211,6 +227,7 @@ def default_theme_state() -> dict[str, Any]:
             "options": dict(DEFAULT_OPTIONS),
         },
         "overrides": {},
+        "hiddenNavItems": [],
     }
 
 
@@ -237,6 +254,7 @@ def normalize_state(raw: Any) -> dict[str, Any]:
         "updatedBy": str(raw.get("updatedBy") or "unknown"),
         "global": global_sel,
         "overrides": overrides,
+        "hiddenNavItems": _normalize_hidden_nav_items(raw.get("hiddenNavItems")),
     }
 
 
@@ -271,8 +289,20 @@ def write_theme_state(state: dict[str, Any]) -> dict[str, Any]:
 def apply_theme_patch(payload: dict[str, Any], default_module_id: str = "") -> dict[str, Any]:
     p = payload if isinstance(payload, dict) else {}
     cur = read_theme_state()
+    cur_hidden = _normalize_hidden_nav_items(cur.get("hiddenNavItems"))
     scope = str(p.get("scope") or "").strip().lower()
     mod_id = str(p.get("moduleId") or default_module_id or "").strip()
+
+    if p.get("action") == "setHiddenNav":
+        return write_theme_state({
+            "schemaVersion": SCHEMA_VERSION,
+            "revision": cur["revision"] + 1,
+            "updatedAt": _now_iso(),
+            "updatedBy": str(p.get("updatedBy") or mod_id or "host"),
+            "global": cur["global"],
+            "overrides": cur.get("overrides") or {},
+            "hiddenNavItems": _normalize_hidden_nav_items(p.get("hiddenNavItems")),
+        })
 
     if scope == "module" and mod_id and mod_id != "host":
         next_ov = dict(cur.get("overrides") or {})
@@ -300,6 +330,7 @@ def apply_theme_patch(payload: dict[str, Any], default_module_id: str = "") -> d
             "updatedBy": str(p.get("updatedBy") or mod_id),
             "global": cur["global"],
             "overrides": next_ov,
+            "hiddenNavItems": cur_hidden,
         })
 
     if p.get("action") == "disable":
@@ -312,6 +343,7 @@ def apply_theme_patch(payload: dict[str, Any], default_module_id: str = "") -> d
             "updatedBy": str(p.get("updatedBy") or "web"),
             "global": next_global,
             "overrides": cur.get("overrides") or {},
+            "hiddenNavItems": cur_hidden,
         })
 
     g_patch = p.get("global") if isinstance(p.get("global"), dict) else p
@@ -340,6 +372,7 @@ def apply_theme_patch(payload: dict[str, Any], default_module_id: str = "") -> d
         "updatedBy": str(p.get("updatedBy") or mod_id or "web"),
         "global": next_global,
         "overrides": next_overrides,
+        "hiddenNavItems": cur_hidden,
     })
 
 
