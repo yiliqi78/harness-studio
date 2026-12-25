@@ -196,6 +196,7 @@ test('全部模块 cdp.cjs 可正常生成注入脚本，且 CSS 顺序符合 [d
 test('独立网页端 Python HTTP 后端 /shared/* 静态路由与 /api/theme 读写联调', () => {
   const tmp = mkTmpDir();
   const themePath = path.join(tmp, 'theme.json');
+  const isoEnv = { ANTIGRAVITY_GEMINI_DIR: path.join(tmp, '.gemini') };
   const repoRoot = path.resolve(__dirname, '..');
 
   const pyScript = `
@@ -417,7 +418,7 @@ test('theme-bus 与 ui-kit 浏览器态联动、自定义强调色与纯 DOM 下
   bus.__version = '1.0';
   bus.renderModuleSkinPicker = () => 'LEGACY_OLD_HTML';
   vm.runInContext(fs.readFileSync(path.join(repoRoot, 'shared/runtime/theme-bus.js'), 'utf8'), ctx, { filename: 'theme-bus-hot.js' });
-  assert.equal(bus.__version, '1.2');
+  assert.equal(bus.__version, '1.3');
   assert.ok(bus.renderModuleSkinPicker('tiny-inbox').includes('h-sk__swatch'));
   bus.setGlobal({ family: 'archive', appearance: 'light' }, { persist: false });
   assert.ok(fired > 0);
@@ -523,4 +524,214 @@ test('三套皮肤的项目标题与文字节点统一字号，窄栏允许收�
       assert.ok(declarations.includes(prop + '!important'), file + ' ' + prop);
     }
   }
+});
+
+test('侧栏菜单隐藏项落盘 theme.json，且切换主题/停用皮肤/Python 改写均不丢失', () => {
+  const tmp = mkTmpDir();
+  const themePath = path.join(tmp, 'theme.json');
+  const isoOpts = { themePath, env: { ANTIGRAVITY_GEMINI_DIR: path.join(tmp, '.gemini') } };
+
+  // 1. 初始在原版（enabled: false）下设置隐藏侧栏项，不能误开启皮肤
+  let st = store.applyThemeAction({
+    action: 'setHiddenNav',
+    hiddenNavItems: ['automations-button', 'text:自动化', 'text:人格工坊', 'text:人格工坊', '  '],
+    updatedBy: 'host',
+  }, isoOpts);
+  assert.equal(st.global.enabled, false);
+  assert.deepEqual(st.hiddenNavItems, ['automations-button', 'text:自动化', 'text:人格工坊']);
+
+  // 2. 切换全局主题、设置单模块覆盖、停用宿主主题后，hiddenNavItems 均保持不变
+  st = store.setGlobalTheme({ family: 'suite', variant: 'spring' }, isoOpts);
+  assert.deepEqual(st.hiddenNavItems, ['automations-button', 'text:自动化', 'text:人格工坊']);
+  st = store.setModuleOverride('tiny-inbox', { family: 'archive', appearance: 'dark' }, isoOpts);
+  assert.deepEqual(st.hiddenNavItems, ['automations-button', 'text:自动化', 'text:人格工坊']);
+  st = store.disableHostTheme(isoOpts);
+  assert.equal(st.global.enabled, false);
+  assert.deepEqual(st.hiddenNavItems, ['automations-button', 'text:自动化', 'text:人格工坊']);
+
+  // 3. Python 端读写互通：模块改主题不丢 hiddenNavItems，且支持 action=setHiddenNav
+  const pyScript = `
+import json, sys
+sys.path.insert(0, ${JSON.stringify(path.join(__dirname, '..', 'shared', 'runtime'))})
+import theme_store
+st0 = theme_store.read_theme_state()
+assert st0["hiddenNavItems"] == ["automations-button", "text:自动化", "text:人格工坊"], st0
+st1 = theme_store.apply_theme_patch({"scope": "module", "moduleId": "role-manager", "family": "mochi", "variant": "cloud"})
+assert st1["hiddenNavItems"] == ["automations-button", "text:自动化", "text:人格工坊"], st1
+st2 = theme_store.apply_theme_patch({"action": "setHiddenNav", "hiddenNavItems": ["automations-button", "text:插件"]})
+print(json.dumps(st2))
+`;
+  const out = execFileSync('python3', ['-c', pyScript], {
+    env: { ...process.env, HARNESS_THEME_FILE: themePath },
+    encoding: 'utf8',
+  });
+  const parsed = JSON.parse(out);
+  assert.deepEqual(parsed.hiddenNavItems, ['automations-button', 'text:插件']);
+  assert.deepEqual(store.readThemeState({ themePath }).hiddenNavItems, ['automations-button', 'text:插件']);
+
+  fs.rmSync(tmp, { recursive: true, force: true });
+});
+
+test('模拟客户端重启换端口（空 localStorage）：侧栏隐藏状态从 theme.json 恢复且支持双键清理', () => {
+  const vm = require('node:vm');
+  const tmp = mkTmpDir();
+  const themePath = path.join(tmp, 'theme.json');
+  const isoEnv = { ANTIGRAVITY_GEMINI_DIR: path.join(tmp, '.gemini') };
+  const repoRoot = path.resolve(__dirname, '..');
+  const htCdp = require(path.join(repoRoot, 'modules/harness-theme/plugin/src/cdp.cjs'));
+
+  function makeMockDom(navEntries) {
+    const styleById = new Map();
+    const makeEl = (tag) => {
+      const attrs = new Map();
+      const children = [];
+      const el = {
+        tagName: tag.toUpperCase(),
+        id: '',
+        className: '',
+        classList: { contains: () => false, add: () => {}, remove: () => {} },
+        textContent: '',
+        dataset: {},
+        style: {},
+        children,
+        parentNode: null,
+        parentElement: null,
+        getAttribute: (k) => (attrs.has(k) ? attrs.get(k) : null),
+        setAttribute: (k, v) => { attrs.set(k, String(v)); if (k === 'id') el.id = String(v); },
+        removeAttribute: (k) => { attrs.delete(k); },
+        appendChild: (c) => {
+          c.parentNode = el;
+          c.parentElement = el;
+          children.push(c);
+          if (c.id) styleById.set(c.id, c);
+          return c;
+        },
+        removeChild: (c) => {
+          const idx = children.indexOf(c);
+          if (idx >= 0) children.splice(idx, 1);
+          if (c.id) styleById.delete(c.id);
+          c.parentNode = null;
+          c.parentElement = null;
+          return c;
+        },
+        insertBefore: (c) => el.appendChild(c),
+        addEventListener: () => {},
+        querySelector: () => null,
+        querySelectorAll: () => [],
+        closest: () => null,
+        getBoundingClientRect: () => ({ left: 16, top: 20, bottom: 48, width: 240, height: 28 }),
+        contains: (x) => x === el || children.includes(x),
+      };
+      return el;
+    };
+
+    const navEls = navEntries.map(({ tid, label }) => {
+      const a = makeEl('a');
+      if (tid) a.setAttribute('data-testid', tid);
+      a.textContent = label;
+      return a;
+    });
+    const sidebarWrap = makeEl('div');
+    sidebarWrap.setAttribute('data-testid', 'sidebar-navigation-items');
+    sidebarWrap.querySelectorAll = () => navEls;
+
+    const html = makeEl('html');
+    const head = makeEl('head');
+    const body = makeEl('body');
+    body.appendChild(sidebarWrap);
+
+    const document = {
+      readyState: 'complete',
+      documentElement: html,
+      head,
+      body,
+      createElement: (tag) => makeEl(tag),
+      createElementNS: (_ns, tag) => makeEl(tag),
+      getElementById: (id) => styleById.get(id) || null,
+      querySelector: (sel) => (sel === '[data-testid="sidebar-navigation-items"]' ? sidebarWrap : null),
+      querySelectorAll: (sel) => (sel === '[data-ht-nav-hidden]' ? navEls.filter((n) => n.getAttribute('data-ht-nav-hidden') === '1') : []),
+      addEventListener: () => {},
+      removeEventListener: () => {},
+    };
+    return { document, navEls };
+  }
+
+  function bootSimulatedWindow(themeState, navEntries, initialLocalStorage = {}, targetThemePath = themePath) {
+    const { document, navEls } = makeMockDom(navEntries);
+    const lsMap = new Map(Object.entries(initialLocalStorage));
+    const sandbox = {
+      console, Date, Math, JSON, Object, Array, Set, Map, URL,
+      setTimeout: () => 0,
+      clearTimeout: () => {},
+      CustomEvent: class CustomEvent { constructor(type, init = {}) { this.type = type; this.detail = init.detail; } },
+      MutationObserver: class MutationObserver { observe() {} disconnect() {} },
+      localStorage: {
+        getItem: (k) => (lsMap.has(k) ? lsMap.get(k) : null),
+        setItem: (k, v) => { lsMap.set(k, String(v)); },
+        removeItem: (k) => { lsMap.delete(k); },
+      },
+      document,
+      innerWidth: 1440,
+      innerHeight: 900,
+      addEventListener: () => {},
+      removeEventListener: () => {},
+      dispatchEvent: () => {},
+      matchMedia: () => ({ matches: false, addEventListener: () => {}, removeEventListener: () => {} }),
+      getComputedStyle: () => ({ overflowY: 'visible', flexDirection: 'column' }),
+      [htCdp.BINDING_NAME]: (raw) => {
+        store.applyThemeAction(JSON.parse(raw), { themePath: targetThemePath, env: isoEnv });
+      },
+    };
+    sandbox.window = sandbox;
+    sandbox.globalThis = sandbox;
+    const ctx = vm.createContext(sandbox);
+    const { script } = htCdp.buildInjectionSource(themeState);
+    vm.runInContext(script, ctx, { filename: 'harness-theme-injected.js' });
+    return { sandbox, navEls, lsMap };
+  }
+
+  const sampleNav = [
+    { tid: 'automations-button', label: '自动化' },
+    { tid: 'plugins-button', label: '插件' },
+    { tid: 'plugin-sidebar-mcp-app-item', label: 'CEO 中控' },
+    { tid: 'plugin-sidebar-mcp-app-item', label: '人格工坊' },
+  ];
+
+  // 会话 1（旧端口）：隐藏「自动化」与「人格工坊」
+  const win1 = bootSimulatedWindow(store.readThemeState({ themePath, env: isoEnv }), sampleNav);
+  win1.sandbox.__harnessTheme.setSidebarItemVisible('automations-button', false);
+  win1.sandbox.__harnessTheme.setSidebarItemVisible('text:人格工坊', false);
+
+  const savedDisk = store.readThemeState({ themePath, env: isoEnv });
+  assert.ok(savedDisk.hiddenNavItems.includes('automations-button'));
+  assert.ok(savedDisk.hiddenNavItems.includes('text:自动化'));
+  assert.ok(savedDisk.hiddenNavItems.includes('text:人格工坊'));
+
+  // 会话 2（模拟重启换新端口：全新空 localStorage，sidecar 从磁盘 theme.json 重新注入）
+  const win2 = bootSimulatedWindow(store.readThemeState({ themePath, env: isoEnv }), sampleNav, {});
+  const items2 = win2.sandbox.__harnessTheme.getSidebarItems();
+  assert.equal(items2.find((x) => x.label === '自动化').visible, false);
+  assert.equal(items2.find((x) => x.label === '人格工坊').visible, false);
+  assert.equal(items2.find((x) => x.label === 'CEO 中控').visible, true);
+  assert.equal(win2.navEls[0].getAttribute('data-ht-nav-hidden'), '1');
+  assert.equal(win2.navEls[3].getAttribute('data-ht-nav-hidden'), '1');
+  assert.equal(win2.navEls[2].getAttribute('data-ht-nav-hidden'), null);
+
+  // 通过单 key 恢复「自动化」可见，必须同步清理 text:自动化 双键
+  win2.sandbox.__harnessTheme.setSidebarItemVisible('automations-button', true);
+  const afterRestore = store.readThemeState({ themePath, env: isoEnv });
+  assert.equal(afterRestore.hiddenNavItems.includes('automations-button'), false);
+  assert.equal(afterRestore.hiddenNavItems.includes('text:自动化'), false);
+  assert.equal(afterRestore.hiddenNavItems.includes('text:人格工坊'), true);
+
+  // 会话 3（测试旧版本 localStorage 一次性无损迁移到空磁盘）
+  const themePathMig = path.join(tmp, 'theme-mig.json');
+  const win3 = bootSimulatedWindow(store.readThemeState({ themePath: themePathMig, env: isoEnv }), sampleNav, {
+    harness_theme_hidden_nav_v1: JSON.stringify(['plugins-button', 'text:插件']),
+  }, themePathMig);
+  assert.equal(win3.sandbox.__harnessTheme.getSidebarItems().find((x) => x.label === '插件').visible, false);
+  assert.deepEqual(Array.from(win3.sandbox.HarnessThemeBus.getHiddenNav()), ['plugins-button', 'text:插件']);
+  assert.deepEqual(store.readThemeState({ themePath: themePathMig, env: isoEnv }).hiddenNavItems, ['plugins-button', 'text:插件']);
+
+  fs.rmSync(tmp, { recursive: true, force: true });
 });

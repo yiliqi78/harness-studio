@@ -359,6 +359,20 @@
     };
   }
 
+  function normalizeHiddenNavItems(raw) {
+    if (!Array.isArray(raw)) return [];
+    const seen = new Set();
+    const out = [];
+    for (const item of raw) {
+      if (typeof item !== 'string') continue;
+      const clean = item.trim();
+      if (!clean || seen.has(clean)) continue;
+      seen.add(clean);
+      out.push(clean);
+    }
+    return out;
+  }
+
   function normalizeSelection(raw, fallback) {
     const fb = fallback && typeof fallback === 'object' ? fallback : {
       enabled: false,
@@ -443,6 +457,7 @@
         options: Object.assign({}, DEFAULT_OPTIONS),
       },
       overrides: {},
+      hiddenNavItems: [],
     };
   }
 
@@ -473,6 +488,7 @@
       updatedBy: typeof raw.updatedBy === 'string' && raw.updatedBy ? raw.updatedBy : 'unknown',
       global: globalSel,
       overrides,
+      hiddenNavItems: normalizeHiddenNavItems(raw.hiddenNavItems),
     };
   }
 
@@ -600,6 +616,7 @@
     deriveAccentPalette,
     getDefaultAccent,
     normalizeOptions,
+    normalizeHiddenNavItems,
     normalizeSelection,
     createDefaultState,
     normalizeState,
